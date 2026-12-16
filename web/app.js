@@ -95,6 +95,9 @@ async function onMessage(event) {
     return;
   }
   if (message.kind === "operator_joined") {
+    if (expiryTimer) window.clearInterval(expiryTimer);
+    expiryTimer = null;
+    expiryNode.textContent = "Pairing code redeemed. Review the request below.";
     consentPanel.hidden = false;
     status("Your IT professional has joined. Review the request before sharing.");
     return;
@@ -115,7 +118,7 @@ async function onMessage(event) {
     return;
   }
   if (message.kind === "stop") {
-    stopSession(false);
+    stopSession(true);
     status("Your IT professional ended the session.");
   }
 }
@@ -143,7 +146,7 @@ async function approveScreenShare() {
     };
     stream.getVideoTracks()[0].addEventListener("ended", () => {
       send("stop");
-      stopSession(false);
+      stopSession(true);
       status("Screen sharing stopped.");
     });
     consentPanel.hidden = true;
