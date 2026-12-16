@@ -966,6 +966,7 @@ fn validate_signal_transition(
         ("recipient", "ice") => {
             if session.offer_sent.load(Ordering::SeqCst)
                 && session.recipient_approved.load(Ordering::SeqCst)
+                && session.answer_sent.load(Ordering::SeqCst)
             {
                 SignalDecision::Allow
             } else {
@@ -1346,6 +1347,7 @@ mod tests {
         assert_eq!(validate_signal_transition(&session, "operator", &offer), SignalDecision::Reject);
         assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
         assert_eq!(validate_signal_transition(&session, "recipient", &consent), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "recipient", &ice), SignalDecision::Reject);
         assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Allow);
         assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
         assert_eq!(validate_signal_transition(&session, "recipient", &ice), SignalDecision::Allow);
