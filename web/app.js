@@ -11,6 +11,7 @@ const codeNode = document.querySelector("#pairing-code");
 const expiryNode = document.querySelector("#expiry");
 const consentPanel = document.querySelector("#consent-panel");
 const approveButton = document.querySelector("#approve");
+const rejectButton = document.querySelector("#reject");
 const fingerprintNode = document.querySelector("#peer-fingerprint");
 const sharingPanel = document.querySelector("#sharing-panel");
 const preview = document.querySelector("#local-preview");
@@ -220,6 +221,10 @@ function stopSession(notifyPeer = true) {
 
 startButton.addEventListener("click", startSession);
 approveButton.addEventListener("click", approveScreenShare);
+rejectButton.addEventListener("click", () => {
+  stopSession(true);
+  status("Support request rejected. No screen was shared.");
+});
 stopButton.addEventListener("click", () => {
   stopSession(true);
   status("Session ended. Your screen is no longer shared.");
