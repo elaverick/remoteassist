@@ -69,7 +69,7 @@ async function startSession() {
     socket.addEventListener("close", () => {
       if (sessionId) {
         status("Connection to the support service was lost.");
-        stopLocalMedia();
+        stopSession(false);
       }
     });
     socket.addEventListener("error", () => status("Unable to connect to the support service."));
@@ -86,9 +86,8 @@ function updateExpiry(expiresAt) {
     : "Pairing code expired. End this session and start again.";
   if (remaining === 0) {
     window.clearInterval(expiryTimer);
-    send("stop");
     status("Pairing code expired.");
-    stopSession(false);
+    stopSession(true);
   }
 }
 
@@ -123,7 +122,7 @@ async function onMessage(event) {
     return;
   }
   if (message.kind === "stop") {
-    stopSession(true);
+    stopSession(false);
     status("Your IT professional ended the session.");
   }
 }
@@ -150,7 +149,6 @@ async function approveScreenShare() {
       }
     };
     stream.getVideoTracks()[0].addEventListener("ended", () => {
-      send("stop");
       stopSession(true);
       status("Screen sharing stopped.");
     });
@@ -178,13 +176,13 @@ function stopLocalMedia() {
   sharingPanel.hidden = true;
 }
 
-function stopSession(closeSocket = true) {
+function stopSession(notifyPeer = true) {
   if (expiryTimer) window.clearInterval(expiryTimer);
   expiryTimer = null;
   stopLocalMedia();
   consentPanel.hidden = true;
-  if (closeSocket && socket && socket.readyState === WebSocket.OPEN) {
-    send("stop");
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    if (notifyPeer) send("stop");
     socket.close();
   }
   socket = null;
@@ -198,7 +196,6 @@ function stopSession(closeSocket = true) {
 startButton.addEventListener("click", startSession);
 approveButton.addEventListener("click", approveScreenShare);
 stopButton.addEventListener("click", () => {
-  send("stop");
   stopSession(true);
   status("Session ended. Your screen is no longer shared.");
 });
