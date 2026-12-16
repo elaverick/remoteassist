@@ -47,7 +47,7 @@ struct AppState {
 
 struct Session {
     recipient_token_hash: [u8; 32],
-    operator_token_hash: MutexOption<[u8; 32]>,
+    operator_token_hash: MutexOption,
     operator_connected: AtomicBool,
     recipient_approved: AtomicBool,
     pairing_expires_at: Instant,
