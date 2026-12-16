@@ -39,7 +39,6 @@ services:
       - --static-auth-secret=${RA_TURN_SHARED_SECRET:?Set the TURN shared secret}
       - --realm=${RA_DOMAIN:?Set the public DNS name for the signalling service}
       - --fingerprint
-      - --no-loopback-peers
       - --no-multicast-peers
       # Prevent an authenticated TURN client using the relay to reach private,
       # link-local, metadata or carrier-grade NAT destinations.
