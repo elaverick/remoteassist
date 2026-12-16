@@ -574,8 +574,8 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        client_ip, create_session, join_session, terminate_session, valid_kind_for_role,
-        AppState, JoinRequest, Session,
+        client_ip, create_session, join_session, pairing_code_digest, terminate_session,
+        valid_kind_for_role, AppState, JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -591,6 +591,13 @@ mod tests {
         },
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn pairing_code_digest_is_keyed() {
+        let code = "7K9M-W2PX";
+        assert_eq!(pairing_code_digest(&[7; 32], code), pairing_code_digest(&[7; 32], code));
+        assert_ne!(pairing_code_digest(&[7; 32], code), pairing_code_digest(&[8; 32], code));
+    }
 
     #[test]
     fn forwarded_ip_is_used_only_when_proxy_trust_is_enabled() {
