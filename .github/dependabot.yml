@@ -5,6 +5,17 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Review major Rust API and crypto-stack changes deliberately rather than
+    # letting an individual transitive upgrade break the locked workspace.
+    ignore:
+      - dependency-name: rand
+        update-types: ["version-update:semver-major"]
+      - dependency-name: sha1
+        update-types: ["version-update:semver-major"]
+      - dependency-name: sha2
+        update-types: ["version-update:semver-major"]
+      - dependency-name: hmac
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /
