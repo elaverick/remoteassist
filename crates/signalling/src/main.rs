@@ -472,8 +472,10 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                                 terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
                                 break;
                             }
-                            if role == "operator" && !session.recipient_approved.load(Ordering::SeqCst)
-                                && envelope.kind != "ping" {
+                            if role == "operator"
+                                && !session.recipient_approved.load(Ordering::SeqCst)
+                                && !matches!(envelope.kind.as_str(), "offer" | "ice" | "ping")
+                            {
                                 continue;
                             }
                             let outbound = serde_json::json!({
