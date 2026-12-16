@@ -1,5 +1,5 @@
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -46,6 +46,7 @@ struct AppState {
     codes: Arc<DashMap<String, Uuid>>,
     rates: Arc<DashMap<String, RateBucket>>,
     allowed_origins: Arc<Vec<String>>,
+    trust_proxy: bool,
 }
 
 struct Session {
@@ -151,11 +152,16 @@ async fn main() {
         .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
         .allow_headers([axum::http::header::CONTENT_TYPE]);
 
+    let trust_proxy = std::env::var("RA_TRUST_PROXY")
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
     let state = AppState {
         sessions: Arc::new(DashMap::new()),
         codes: Arc::new(DashMap::new()),
         rates: Arc::new(DashMap::new()),
         allowed_origins: Arc::new(allowed_origins),
+        trust_proxy,
     };
 
     let app = Router::new()
@@ -194,6 +200,21 @@ fn origin_allowed(state: &AppState, headers: &HeaderMap, allow_missing: bool) ->
     }
 }
 
+fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> String {
+    if state.trust_proxy {
+        if let Some(forwarded) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .map(str::trim)
+            .and_then(|value| value.parse::<IpAddr>().ok())
+        {
+            return forwarded.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
 fn rate_allowed(state: &AppState, key: String) -> bool {
     let now = Instant::now();
     let mut bucket = state.rates.entry(key).or_insert(RateBucket {
@@ -222,7 +243,7 @@ async fn create_session(
         ));
     }
     prune_expired(&state);
-    if !rate_allowed(&state, peer.ip().to_string()) {
+    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
@@ -334,6 +355,7 @@ fn unavailable() -> (StatusCode, Json<ErrorResponse>) {
 async fn websocket(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
@@ -343,6 +365,12 @@ async fn websocket(
             Json(ErrorResponse {
                 error: "origin_not_allowed",
             }),
+        ));
+    }
+    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ErrorResponse { error: "try_later" }),
         ));
     }
 
@@ -524,7 +552,28 @@ fn hex_hash(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_kind_for_role;
+    use super::{client_ip, valid_kind_for_role, AppState, RateBucket};
+    use axum::http::HeaderMap;
+    use dashmap::DashMap;
+    use std::{net::{IpAddr, SocketAddr}, sync::Arc, time::Instant};
+
+    #[test]
+    fn forwarded_ip_is_used_only_when_proxy_trust_is_enabled() {
+        let state = AppState {
+            sessions: Arc::new(DashMap::new()),
+            codes: Arc::new(DashMap::new()),
+            rates: Arc::new(DashMap::new()),
+            allowed_origins: Arc::new(Vec::new()),
+            trust_proxy: true,
+        };
+        let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "203.0.113.8, 10.0.0.1".parse().unwrap());
+        assert_eq!(client_ip(&state, peer, &headers), "203.0.113.8");
+
+        let untrusted = AppState { trust_proxy: false, ..state };
+        assert_eq!(client_ip(&untrusted, peer, &headers), IpAddr::from([10, 0, 0, 2]).to_string());
+    }
 
     #[test]
     fn signalling_messages_are_limited_by_peer_role() {
