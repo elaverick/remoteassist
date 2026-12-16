@@ -75,3 +75,28 @@ jobs:
           RA_TURN_URLS: turn:assist.example.test:3478?transport=udp,turn:assist.example.test:3478?transport=tcp
           RA_TURN_SHARED_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         run: docker compose -f deploy/compose.yml config --quiet
+      - name: Smoke-test coturn runtime configuration
+        run: |
+          set -euo pipefail
+          name=remoteassist-coturn-ci
+          cleanup() {
+            docker logs "$name" || true
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker pull coturn/coturn:4.19.2-r0
+          docker run --detach --name "$name" --network host --cap-drop ALL \
+            coturn/coturn:4.19.2-r0 \
+            -n --log-file=stdout \
+            --use-auth-secret \
+            --static-auth-secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            --realm=assist.example.test \
+            --fingerprint --no-multicast-peers --no-cli \
+            --listening-port=3478 --min-port=49152 --max-port=65535
+          for attempt in $(seq 1 10); do
+            state=$(docker inspect --format '{{.State.Status}}' "$name")
+            [ "$state" = running ] && exit_code=0 && break
+            [ "$state" = exited ] && { docker logs "$name"; exit 1; }
+            sleep 1
+          done
+          test "${exit_code:-1}" -eq 0
