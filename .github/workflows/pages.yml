@@ -34,6 +34,21 @@ jobs:
         run: |
           cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
           cp target/wasm32-unknown-unknown/release/remoteassist_protocol.wasm web/remoteassist_protocol.wasm
+      - name: Configure public signalling endpoint
+        env:
+          SIGNAL_URL: ${{ vars.REMOTEASSIST_SIGNAL_URL }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from urllib.parse import urlparse
+          url = os.environ.get("SIGNAL_URL", "").strip().rstrip("/")
+          if url:
+              parsed = urlparse(url)
+              if parsed.scheme != "https" or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
+                  raise SystemExit("REMOTEASSIST_SIGNAL_URL must be an HTTPS origin without a path")
+          with open("web/config.js", "w", encoding="utf-8") as config:
+              config.write("window.REMOTEASSIST_CONFIG = { signallingUrl: " + json.dumps(url) + " };\\n")
+          PY
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload static site
