@@ -27,6 +27,7 @@ use sha2::Sha256;
 use tokio::sync::broadcast;
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
+    set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
 use uuid::Uuid;
@@ -200,6 +201,10 @@ async fn main() {
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
         .layer(cors)
+        .layer(SetResponseHeaderLayer::overriding(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        ))
         .layer(TraceLayer::new_for_http());
 
     let addr = std::env::var("RA_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
