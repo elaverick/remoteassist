@@ -336,7 +336,9 @@ async fn join_session(
 
 fn prune_expired(state: &AppState) {
     let now = Instant::now();
-    state.sessions.retain(|_, session| session.session_expires_at > now);
+    state.sessions.retain(|_, session| {
+        session.session_expires_at > now && !session.ended.load(Ordering::SeqCst)
+    });
     state.codes.retain(|_, id| {
         state.sessions.get(id).is_some_and(|session| session.pairing_expires_at > now)
     });
