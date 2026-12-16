@@ -84,6 +84,7 @@ async function startSession() {
     socket.addEventListener("close", () => {
       if (sessionId) {
         status("Connection to the support service was lost.");
+        void applySessionEvent(sessionState === 0 ? 4 : 5);
         stopSession(false);
       }
     });
