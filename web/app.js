@@ -147,8 +147,8 @@ async function onMessage(event) {
     status("Compare the fingerprint with your IT professional before sharing.");
     return;
   }
-  if (message.kind === "ice" && peer) {
-    if (remoteDescriptionSet) await peer.addIceCandidate(message.payload);
+  if (message.kind === "ice") {
+    if (peer && remoteDescriptionSet) await peer.addIceCandidate(message.payload);
     else pendingIce.push(message.payload);
     return;
   }
