@@ -17,6 +17,10 @@ services:
       - ALL
     pids_limit: 128
     mem_limit: 256m
+    cpus: 1.0
+    init: true
+    networks:
+      - backend
 
   caddy:
     image: caddy:2
@@ -33,6 +37,27 @@ services:
     depends_on:
       - signalling
     restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 1.0
+    init: true
+    tmpfs:
+      - /tmp
+    networks:
+      - edge
+      - backend
+
+networks:
+  edge:
+  backend:
+    internal: true
 
 volumes:
   caddy_data:
