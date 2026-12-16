@@ -47,6 +47,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT: u32 = 12;
 const GLOBAL_PAIRING_RATE_LIMIT: u32 = 120;
 const GLOBAL_CREATE_RATE_LIMIT: u32 = 300;
+const GLOBAL_WEBSOCKET_RATE_LIMIT: u32 = 1_200;
 const MAX_ACTIVE_SESSIONS: usize = 2_000;
 const WEBSOCKET_RATE_LIMIT: u32 = 60;
 const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
@@ -309,7 +310,7 @@ fn rate_allowed_limit(state: &AppState, key: String, limit: u32) -> bool {
         bucket.window_started = now;
         bucket.attempts = 0;
     }
-    bucket.attempts += 1;
+    bucket.attempts = bucket.attempts.saturating_add(1);
     bucket.attempts <= limit
 }
 
@@ -327,6 +328,15 @@ async fn create_session(
             }),
         ));
     }
+    let ip = client_ip(&state, peer, &headers);
+    if !rate_allowed_limit(&state, "create:global".to_owned(), GLOBAL_CREATE_RATE_LIMIT)
+        || !rate_allowed_limit(&state, format!("create:{ip}"), RATE_LIMIT)
+    {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ErrorResponse { error: "try_later" }),
+        ));
+    }
     prune_expired(&state);
     if state.sessions.len() >= MAX_ACTIVE_SESSIONS {
         return Err((
@@ -334,16 +344,6 @@ async fn create_session(
             Json(ErrorResponse { error: "service_busy" }),
         ));
     }
-    let ip = client_ip(&state, peer, &headers);
-    if !rate_allowed_limit(&state, format!("create:{ip}"), RATE_LIMIT)
-        || !rate_allowed_limit(&state, "create:global".to_owned(), GLOBAL_CREATE_RATE_LIMIT)
-    {
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(ErrorResponse { error: "try_later" }),
-        ));
-    }
-
     let mut id_bytes = [0u8; 16];
     rng().fill_bytes(&mut id_bytes);
     let id = Uuid::from_bytes(id_bytes);
@@ -400,16 +400,16 @@ async fn join_session(
             }),
         ));
     }
-    prune_expired(&state);
     let ip = client_ip(&state, peer, &headers);
-    if !rate_allowed(&state, format!("join:{ip}"))
-        || !rate_allowed_limit(&state, "join:global".to_owned(), GLOBAL_PAIRING_RATE_LIMIT)
+    if !rate_allowed_limit(&state, "join:global".to_owned(), GLOBAL_PAIRING_RATE_LIMIT)
+        || !rate_allowed(&state, format!("join:{ip}"))
     {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
         ));
     }
+    prune_expired(&state);
 
     let code = normalize_code(&request.code).ok_or_else(unavailable)?;
     let digest = pairing_code_digest(&state.pairing_pepper, &code);
@@ -476,11 +476,12 @@ async fn websocket(
             }),
         ));
     }
+    let ip = client_ip(&state, peer, &headers);
     if !rate_allowed_limit(
         &state,
-        format!("ws:{}", client_ip(&state, peer, &headers)),
-        WEBSOCKET_RATE_LIMIT,
-    ) {
+        "ws:global".to_owned(),
+        GLOBAL_WEBSOCKET_RATE_LIMIT,
+    ) || !rate_allowed_limit(&state, format!("ws:{ip}"), WEBSOCKET_RATE_LIMIT) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
