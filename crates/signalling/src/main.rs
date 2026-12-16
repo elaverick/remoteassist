@@ -24,7 +24,7 @@ use hmac::{Hmac, Mac};
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Notify};
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     set_header::SetResponseHeaderLayer,
@@ -51,6 +51,7 @@ const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_MESSAGE_LIMIT: u32 = 120;
 const SESSION_TTL: Duration = Duration::from_secs(4 * 60 * 60);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
+const RECIPIENT_READY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 struct AppState {
@@ -69,6 +70,7 @@ struct Session {
     operator_connected: AtomicBool,
     pairing_redeemed: AtomicBool,
     operator_joined_notified: AtomicBool,
+    recipient_ready: Notify,
     recipient_approved: AtomicBool,
     ended: AtomicBool,
     pairing_expires_at: Instant,
@@ -345,6 +347,7 @@ async fn create_session(
         operator_connected: AtomicBool::new(false),
         pairing_redeemed: AtomicBool::new(false),
         operator_joined_notified: AtomicBool::new(false),
+        recipient_ready: Notify::new(),
         recipient_approved: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
@@ -516,6 +519,16 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         return;
     }
 
+    // Do not tell the operator to create an offer until the recipient's
+    // authenticated WebSocket is subscribed and ready to receive signalling.
+    if role == "operator"
+        && !wait_for_recipient(&session, RECIPIENT_READY_TIMEOUT).await
+    {
+        release_role_connection(&session, role);
+        let _ = socket.close().await;
+        return;
+    }
+
     let hello = serde_json::json!({
         "kind": "connected",
         "payload": { "role": role }
@@ -655,9 +668,29 @@ fn reserve_role_connection(session: &Session, role: &str) -> bool {
         "operator" => &session.operator_connected,
         _ => return false,
     };
-    connected
+    let reserved = connected
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
+        .is_ok();
+    if reserved && role == "recipient" {
+        session.recipient_ready.notify_one();
+    }
+    reserved
+}
+
+async fn wait_for_recipient(session: &Session, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, async {
+        loop {
+            if session.ended.load(Ordering::SeqCst) {
+                return false;
+            }
+            if session.recipient_connected.load(Ordering::SeqCst) {
+                return true;
+            }
+            session.recipient_ready.notified().await;
+        }
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn release_role_connection(session: &Session, role: &str) {
@@ -711,7 +744,8 @@ mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
         parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
-        release_role_connection, signal_message_allowed, valid_kind_for_role, AppState,
+        release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
+        AppState,
         CreateRequest, JoinRequest, Session,
     };
     use axum::{
@@ -848,6 +882,7 @@ mod tests {
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
             operator_joined_notified: AtomicBool::new(false),
+            recipient_ready: Notify::new(),
             recipient_approved: AtomicBool::new(true),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
@@ -884,6 +919,7 @@ mod tests {
                 operator_connected: AtomicBool::new(false),
                 pairing_redeemed: AtomicBool::new(false),
                 operator_joined_notified: AtomicBool::new(false),
+                recipient_ready: Notify::new(),
                 recipient_approved: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
@@ -904,6 +940,7 @@ mod tests {
                 operator_connected: AtomicBool::new(false),
                 pairing_redeemed: AtomicBool::new(true),
                 operator_joined_notified: AtomicBool::new(false),
+                recipient_ready: Notify::new(),
                 recipient_approved: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
@@ -954,6 +991,33 @@ mod tests {
         assert_eq!(attempts, 1);
     }
 
+    #[tokio::test]
+    async fn operator_waits_for_authenticated_recipient_socket() {
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let session = Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            recipient_connected: AtomicBool::new(false),
+            operator_connected: AtomicBool::new(true),
+            pairing_redeemed: AtomicBool::new(true),
+            operator_joined_notified: AtomicBool::new(false),
+            recipient_ready: Notify::new(),
+            recipient_approved: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(3600),
+            relay,
+        };
+
+        let waiter = tokio::spawn({
+            let session = &session;
+            async move { wait_for_recipient(session, Duration::from_secs(1)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(reserve_role_connection(&session, "recipient"));
+        assert!(waiter.await.unwrap());
+    }
+
     #[test]
     fn each_session_allows_only_one_connection_per_role() {
         let (relay, _) = tokio::sync::broadcast::channel(4);
@@ -964,6 +1028,7 @@ mod tests {
             operator_connected: AtomicBool::new(false),
             pairing_redeemed: AtomicBool::new(false),
             operator_joined_notified: AtomicBool::new(false),
+            recipient_ready: Notify::new(),
             recipient_approved: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
