@@ -141,9 +141,24 @@ async function startPeer() {
     if (localDescriptionReady) send("ice", candidate);
     else pendingLocalIce.push(candidate);
   };
-  peer.onconnectionstatechange = () => {
-    if (peer && ["failed", "disconnected", "closed"].includes(peer.connectionState)) {
-      status("Media connection ended.");
+  peer.oniceconnectionstatechange = () => {
+    if (!peer) return;
+    switch (peer.iceConnectionState) {
+      case "checking":
+        status("Finding a direct route or TURN relay…");
+        break;
+      case "connected":
+      case "completed":
+        status("Secure media path established. Screen sharing connected.");
+        break;
+      case "disconnected":
+        status("The media path was interrupted. Trying to recover…");
+        break;
+      case "failed":
+        status("A network path could not be established. Ending the session.");
+        send("stop");
+        cleanup();
+        break;
     }
   };
   const offer = await peer.createOffer();
