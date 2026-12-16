@@ -63,7 +63,7 @@ async function startSession() {
       headers: { "Content-Type": "application/json" },
       body: "{}"
     });
-    if (!response.ok) throw new Error(response.status === 429 ? "Too many requests. Please wait before trying again." : "Unable to create a session.");
+    if (!response.ok) throw new Error(response.status === 429 ? "Too many requests. Please wait before trying again." : response.status === 503 ? "The support service is currently at capacity. Please try again shortly." : "Unable to create a session.");
     const data = await response.json();
     if (!(await validatePairingCode(data.code))) {
       throw new Error("The pairing service returned an invalid code.");
