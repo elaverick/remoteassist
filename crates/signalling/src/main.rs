@@ -494,6 +494,12 @@ fn valid_kind_for_role(role: &str, kind: &str) -> bool {
     }
 }
 
+
+fn hex_hash(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::valid_kind_for_role;
@@ -513,7 +519,3 @@ mod tests {
     }
 }
 
-fn hex_hash(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
