@@ -35,7 +35,8 @@ The static web client can live on GitHub Pages. GitHub Pages cannot run the sign
 
 ## Security principles
 
-- A pairing code is a locator, **not an authentication factor**. Use a high-entropy, short-lived session secret and authenticated key confirmation in addition to the code.
+- A pairing code is a locator, **not an authentication factor**. It is backed by a separate high-entropy session token, single-use redemption and server-side rate limits.
+- The current browser flow asks the recipient to compare the operator's DTLS fingerprint over an independent channel before sharing. Mutual peer identity/key confirmation is still required before any remote input capability is introduced.
 - Generate codes with a cryptographically secure RNG; store only a keyed hash server-side; enforce single-use redemption, expiry, per-IP and per-session throttles, and generic error responses.
 - Bind a session to both participants' ephemeral public keys. Show a short authentication fingerprint to both ends and require confirmation before enabling control.
 - WebRTC DTLS-SRTP protects media and DTLS protects data channels. Signalling still needs HTTPS/WSS and authenticated messages; encryption alone does not authenticate the intended human.
