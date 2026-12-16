@@ -938,6 +938,7 @@ mod tests {
             allowed_origins: Arc::new(vec!["https://support.example.test".to_owned()]),
             trust_proxy: false,
             pairing_pepper: Arc::new([7; 32]),
+            session_slots: Arc::new(super::Semaphore::new(super::MAX_ACTIVE_SESSIONS)),
         }
     }
 
