@@ -1138,11 +1138,11 @@ mod tests {
             session_expires_at: Instant::now() + Duration::from_secs(3600),
             relay,
         };
-        let offer = RelayEnvelope { kind: "offer".into(), payload: serde_json::json!({"type":"offer","sdp":"v=0"}) };
-        let answer = RelayEnvelope { kind: "answer".into(), payload: serde_json::json!({"type":"answer","sdp":"v=0"}) };
-        let consent = RelayEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":true}) };
-        let ice = RelayEnvelope { kind: "ice".into(), payload: serde_json::json!({"candidate":"candidate"}) };
-        let revoke = RelayEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":false}) };
+        let offer = ClientEnvelope { kind: "offer".into(), payload: serde_json::json!({"type":"offer","sdp":"v=0"}), sequence: 1 };
+        let answer = ClientEnvelope { kind: "answer".into(), payload: serde_json::json!({"type":"answer","sdp":"v=0"}), sequence: 2 };
+        let consent = ClientEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":true}), sequence: 3 };
+        let ice = ClientEnvelope { kind: "ice".into(), payload: serde_json::json!({"candidate":"candidate"}), sequence: 4 };
+        let revoke = ClientEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":false}), sequence: 5 };
 
         assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
         assert_eq!(validate_signal_transition(&session, "recipient", &consent), SignalDecision::Reject);
