@@ -917,7 +917,7 @@ mod tests {
             allowed_origins: Arc::new(Vec::new()),
             trust_proxy: true,
             pairing_pepper: Arc::new([7; 32]),
-            session_slots: Arc::new(Semaphore::new(MAX_ACTIVE_SESSIONS)),
+            session_slots: Arc::new(super::Semaphore::new(super::MAX_ACTIVE_SESSIONS)),
         };
         let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
         let mut headers = HeaderMap::new();
