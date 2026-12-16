@@ -6,6 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tao = "0.34"
+tao = "0.37"
 wry = "0.53"
 url.workspace = true
