@@ -1,4 +1,7 @@
 {$RA_DOMAIN} {
     encode zstd gzip
-    reverse_proxy signalling:8080
+    reverse_proxy signalling:8080 {
+        # Replace any client-supplied value with the address Caddy actually sees.
+        header_up X-Remote-Addr {http.request.remote.host}
+    }
 }
