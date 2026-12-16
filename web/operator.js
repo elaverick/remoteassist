@@ -1,3 +1,5 @@
+import { validatePairingCode } from "./wasm-core.js";
+
 "use strict";
 
 const config = window.REMOTEASSIST_CONFIG || {};
@@ -34,12 +36,17 @@ async function join(event) {
     return;
   }
   joinButton.disabled = true;
-  status("Requesting session…");
+  status("Checking pairing code…");
   try {
+    const code = codeInput.value.trim();
+    if (!(await validatePairingCode(code))) {
+      throw new Error("Enter an eight-character uppercase Crockford code in XXXX-XXXX format.");
+    }
+    status("Requesting session…");
     const response = await fetch(base + "/api/sessions/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: codeInput.value.trim() })
+      body: JSON.stringify({ code })
     });
     if (!response.ok) throw new Error(response.status === 429 ? "Too many attempts. Try again later." : "Session unavailable. Check the code and expiry.");
     const data = await response.json();
