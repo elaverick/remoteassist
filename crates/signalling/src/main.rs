@@ -1233,6 +1233,34 @@ mod tests {
     }
 
     #[test]
+    fn session_capacity_is_held_until_the_session_is_dropped() {
+        let slots = Arc::new(super::Semaphore::new(1));
+        let permit = slots.clone().try_acquire_owned().unwrap();
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let session = Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: Some(permit),
+            recipient_connected: AtomicBool::new(false),
+            operator_connected: AtomicBool::new(false),
+            pairing_redeemed: AtomicBool::new(false),
+            operator_joined_notified: AtomicBool::new(false),
+            recipient_ready: Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
+            recipient_approved: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(3600),
+            relay,
+        };
+
+        assert!(slots.clone().try_acquire_owned().is_err());
+        drop(session);
+        assert!(slots.try_acquire_owned().is_ok());
+    }
+
+    #[test]
     fn each_session_allows_only_one_connection_per_role() {
         let (relay, _) = tokio::sync::broadcast::channel(4);
         let session = Session {
