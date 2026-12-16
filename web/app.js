@@ -24,6 +24,7 @@ let peer = null;
 let stream = null;
 let sessionId = null;
 let recipientToken = null;
+let iceServers = null;
 let expiryTimer = null;
 let sessionState = 0;
 let remoteDescriptionSet = false;
@@ -31,6 +32,28 @@ const pendingIce = [];
 
 function status(message) {
   statusNode.textContent = message;
+}
+
+function validateIceServers(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("The support service did not provide network connectivity settings.");
+  }
+  return value.map(server => {
+    const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+    if (urls.length === 0 || urls.some(url => typeof url !== "string" || !/^(stun|stuns|turn|turns):/i.test(url))) {
+      throw new Error("The support service returned invalid network connectivity settings.");
+    }
+    const result = { urls };
+    if (server.username !== undefined) {
+      if (typeof server.username !== "string" || typeof server.credential !== "string") {
+        throw new Error("The support service returned invalid TURN credentials.");
+      }
+      result.username = server.username;
+      result.credential = server.credential;
+      if (server.credentialType !== undefined) result.credentialType = server.credentialType;
+    }
+    return result;
+  });
 }
 
 async function applySessionEvent(event) {
@@ -70,6 +93,7 @@ async function startSession() {
     }
     sessionId = data.session_id;
     recipientToken = data.recipient_token;
+    iceServers = validateIceServers(data.ice_servers);
     outgoingSequence = 0;
     sessionState = 0;
     codeNode.textContent = data.code;
@@ -128,9 +152,7 @@ async function onMessage(event) {
   }
   if (message.kind === "offer") {
     if (!peer) {
-      peer = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-      });
+      peer = new RTCPeerConnection({ iceServers });
       peer.onicecandidate = event => {
         if (event.candidate) send("ice", event.candidate.toJSON());
       };
@@ -246,6 +268,7 @@ function stopSession(notifyPeer = true) {
   socket = null;
   sessionId = null;
   recipientToken = null;
+  iceServers = null;
   startButton.hidden = false;
   startButton.disabled = false;
   sessionPanel.hidden = true;
