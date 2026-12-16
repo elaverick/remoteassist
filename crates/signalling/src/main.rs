@@ -323,7 +323,7 @@ async fn join_session(
         .map(|entry| Arc::clone(entry.value()))
         .ok_or_else(unavailable)?;
 
-    if Instant::now() >= session.pairing_expires_at {
+    if Instant::now() >= session.pairing_expires_at || session.ended.load(Ordering::SeqCst) {
         state.sessions.remove(&id);
         return Err(unavailable());
     }
