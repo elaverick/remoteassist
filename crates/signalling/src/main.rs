@@ -620,28 +620,37 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                             continue;
                         }
                         if envelope.kind == "stop" {
-                                terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+                            terminate_session(
+                                &session,
+                                if role == "recipient" { "operator" } else { "recipient" },
+                            );
+                            break;
+                        }
+                        match validate_signal_transition(&session, role, &envelope) {
+                            SignalDecision::Allow => {}
+                            SignalDecision::Reject => continue,
+                            SignalDecision::Terminate => {
+                                terminate_session(
+                                    &session,
+                                    if role == "recipient" { "operator" } else { "recipient" },
+                                );
                                 break;
                             }
-                            match validate_signal_transition(&session, role, &envelope) {
-                                SignalDecision::Allow => {}
-                                SignalDecision::Reject => continue,
-                                SignalDecision::Terminate => {
-                                    terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
-                                    break;
-                                }
-                            }
-                            let outbound = serde_json::json!({
-                                "from": role,
-                                "kind": envelope.kind,
-                                "payload": envelope.payload
+                        }
+                        let outbound = serde_json::json!({
+                            "from": role,
+                            "kind": envelope.kind,
+                            "payload": envelope.payload
+                        });
+                        if let Ok(text) = serde_json::to_string(&outbound) {
+                            let _ = session.relay.send(RelayEnvelope {
+                                kind: "relay".to_owned(),
+                                payload: serde_json::json!({
+                                    "message": text,
+                                    "to_role": if role == "recipient" { "operator" } else { "recipient" }
+                                }),
                             });
-                            if let Ok(text) = serde_json::to_string(&outbound) {
-                                let _ = session.relay.send(RelayEnvelope {
-                                    kind: "relay".to_owned(),
-                                    payload: serde_json::json!({"message": text, "to_role": if role == "recipient" {"operator"} else {"recipient"}}),
-                                });
-                            }
+                        }
                     }
                     Some(Ok(Message::Ping(data))) => {
                         if !signal_message_allowed(
