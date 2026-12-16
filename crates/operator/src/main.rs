@@ -24,8 +24,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_min_inner_size(LogicalSize::new(900.0, 600.0))
         .build(&event_loop)?;
 
+    let allowed_origin = url.split('/').take(3).collect::<Vec<_>>().join("/");
     let _webview = WebViewBuilder::new()
         .with_url(&url)
+        .with_navigation_handler(move |target| {
+            target.starts_with(&allowed_origin) || target == "about:blank"
+        })
         .build(&window)?;
 
     event_loop.run(move |event, _, control_flow| {
