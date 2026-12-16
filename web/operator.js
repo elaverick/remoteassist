@@ -156,4 +156,9 @@ disconnectButton.addEventListener("click", () => {
   send("stop");
   cleanup();
 });
-if (!base) status("Pairing service is not configured.");
+if (window.top !== window.self) {
+  joinButton.disabled = true;
+  status("For your protection, open the RemoteAssist operator console in its own browser tab.");
+} else if (!base) {
+  status("Pairing service is not configured.");
+}
