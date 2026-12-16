@@ -22,7 +22,7 @@ use futures_util::SinkExt;
 use hmac::{Hmac, Mac};
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use tokio::sync::broadcast;
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
