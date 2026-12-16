@@ -11,6 +11,8 @@ const statusNode = document.querySelector("#operator-status");
 const viewer = document.querySelector("#viewer");
 const video = document.querySelector("#remote-screen");
 const disconnectButton = document.querySelector("#disconnect");
+const fingerprintPanel = document.querySelector("#fingerprint-panel");
+const fingerprintNode = document.querySelector("#operator-fingerprint");
 
 let socket = null;
 let peer = null;
@@ -70,11 +72,12 @@ async function onMessage(event) {
   let message;
   try { message = JSON.parse(event.data); } catch { return; }
   if (message.kind === "connected") {
-    status("Connected to rendezvous. Waiting for recipient consent…");
+    status("Connected. Establishing a peer fingerprint for verbal verification…");
+    await startPeer();
     return;
   }
   if (message.kind === "consent" && message.payload?.approved === true) {
-    await startPeer();
+    status("Recipient approved screen sharing. Waiting for media…");
     return;
   }
   if (message.kind === "answer") {
@@ -111,7 +114,24 @@ async function startPeer() {
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   send("offer", peer.localDescription.toJSON());
-  status("Waiting for the recipient's screen stream…");
+  const fingerprint = extractFingerprint(peer.localDescription.sdp);
+  if (!fingerprint) {
+    status("Unable to establish a peer certificate fingerprint. Session aborted.");
+    cleanup();
+    return;
+  }
+  fingerprintNode.textContent = formatFingerprint(fingerprint);
+  fingerprintPanel.hidden = false;
+  status("Read the fingerprint to the recipient. Wait for them to confirm an exact match.");
+}
+
+function extractFingerprint(sdp) {
+  return sdp?.match(/^a=fingerprint:sha-256 ([0-9A-F:]+)$/im)?.[1]?.toUpperCase() || null;
+}
+
+function formatFingerprint(value) {
+  const compact = value.replaceAll(":", "");
+  return compact.match(/.{1,4}/g)?.join(" ") || value;
 }
 
 function cleanup() {
@@ -121,6 +141,8 @@ function cleanup() {
   socket = null;
   video.srcObject = null;
   viewer.hidden = true;
+  fingerprintPanel.hidden = true;
+  fingerprintNode.textContent = "";
   sessionId = null;
   operatorToken = null;
   remoteDescriptionSet = false;
