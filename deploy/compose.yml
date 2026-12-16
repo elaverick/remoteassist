@@ -1,0 +1,38 @@
+services:
+  signalling:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      RA_BIND: 0.0.0.0:8080
+      RA_ALLOWED_ORIGINS: ${RA_ALLOWED_ORIGINS:?Set the exact HTTPS origin serving the web client}
+    expose:
+      - "8080"
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2
+    environment:
+      RA_DOMAIN: ${RA_DOMAIN:?Set the public DNS name for the signalling service}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - signalling
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
