@@ -1,8 +1,8 @@
 FROM rust:1.100-slim-bookworm AS builder
 WORKDIR /src
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release -p remoteassist-signalling
+RUN cargo build --locked --release -p remoteassist-signalling
 
 FROM debian:bookworm-slim
 RUN apt-get update \
