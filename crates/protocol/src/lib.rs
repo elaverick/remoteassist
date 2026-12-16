@@ -73,9 +73,72 @@ impl ProtocolVersion {
     }
 }
 
+
+/// Validate the public pairing-code format without normalising ambiguous input.
+pub fn is_valid_pairing_code(input: &str) -> bool {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let bytes = input.as_bytes();
+    bytes.len() == 9
+        && bytes[4] == b'-'
+        && bytes[..4].iter().chain(bytes[5..].iter()).all(|byte| ALPHABET.contains(byte))
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_api {
+    use std::{alloc::{alloc, dealloc, Layout}, slice, str};
+
+    use super::is_valid_pairing_code;
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ra_alloc(length: usize) -> *mut u8 {
+        if length == 0 {
+            return std::ptr::null_mut();
+        }
+        let Ok(layout) = Layout::array::<u8>(length) else {
+            return std::ptr::null_mut();
+        };
+        // The caller owns the returned buffer until ra_dealloc is called.
+        unsafe { alloc(layout) }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ra_dealloc(pointer: *mut u8, length: usize) {
+        if pointer.is_null() || length == 0 {
+            return;
+        }
+        if let Ok(layout) = Layout::array::<u8>(length) {
+            unsafe { dealloc(pointer, layout) };
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ra_validate_pairing_code(pointer: *const u8, length: usize) -> u32 {
+        if pointer.is_null() || length > 64 {
+            return 0;
+        }
+        let bytes = unsafe { slice::from_raw_parts(pointer, length) };
+        let Ok(code) = str::from_utf8(bytes) else {
+            return 0;
+        };
+        u32::from(is_valid_pairing_code(code))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_code_validation_uses_uppercase_crockford_base32() {
+        assert!(is_valid_pairing_code("7K9M-W2PX"));
+        assert!(!is_valid_pairing_code("7K9M-W2P0X"));
+        assert!(!is_valid_pairing_code("7K9M-W2PI"));
+        assert!(!is_valid_pairing_code("7K9M-W2PL"));
+        assert!(!is_valid_pairing_code("7K9M-W2PO"));
+        assert!(!is_valid_pairing_code("7K9M-W2PU"));
+        assert!(!is_valid_pairing_code("7k9m-w2px"));
+        assert!(!is_valid_pairing_code("7K9MW2PX"));
+    }
 
     #[test]
     fn control_requires_a_separate_recipient_approval() {
