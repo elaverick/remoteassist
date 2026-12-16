@@ -82,6 +82,10 @@ async function onMessage(event) {
     status("Recipient approved screen sharing. Waiting for media…");
     return;
   }
+  if (message.kind === "consent" && message.payload?.approved === false) {
+    status("The recipient cancelled the browser screen picker. They may retry or end the session.");
+    return;
+  }
   if (message.kind === "answer") {
     await peer?.setRemoteDescription(message.payload);
     remoteDescriptionSet = true;
