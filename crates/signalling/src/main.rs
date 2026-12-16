@@ -390,6 +390,11 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                 "message": serde_json::json!({"kind":"operator_joined","payload":{}}).to_string()
             }),
         });
+    } else if session.operator_connected.load(Ordering::SeqCst) {
+        let joined = serde_json::json!({"kind":"operator_joined","payload":{}});
+        if socket.send(Message::Text(joined.to_string().into())).await.is_err() {
+            return;
+        }
     }
     loop {
         tokio::select! {
@@ -403,6 +408,9 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                             if role == "recipient" && envelope.kind == "consent" {
                                 let approved = envelope.payload.get("approved").and_then(serde_json::Value::as_bool).unwrap_or(false);
                                 session.recipient_approved.store(approved, Ordering::SeqCst);
+                            }
+                            if role == "recipient" && envelope.kind == "stop" {
+                                session.recipient_approved.store(false, Ordering::SeqCst);
                             }
                             if role == "operator" && !session.recipient_approved.load(Ordering::SeqCst)
                                 && envelope.kind != "ping" {
