@@ -614,8 +614,8 @@ mod tests {
     #[tokio::test]
     async fn pairing_is_single_use_and_has_a_two_minute_expiry() {
         let state = test_state();
-        let peer = ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 4321)));
-        let created = create_session(State(state.clone()), peer, test_headers())
+        let peer = SocketAddr::from(([192, 0, 2, 10], 4321));
+        let created = create_session(State(state.clone()), ConnectInfo(peer), test_headers())
             .await
             .ok()
             .unwrap()
@@ -626,7 +626,7 @@ mod tests {
 
         let joined = join_session(
             State(state.clone()),
-            peer,
+            ConnectInfo(peer),
             test_headers(),
             Json(JoinRequest { code: created.code.clone() }),
         )
@@ -642,7 +642,7 @@ mod tests {
 
         let second_attempt = join_session(
             State(state),
-            peer,
+            ConnectInfo(peer),
             test_headers(),
             Json(JoinRequest { code: created.code }),
         )
