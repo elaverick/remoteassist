@@ -72,4 +72,6 @@ jobs:
         env:
           RA_DOMAIN: assist.example.test
           RA_ALLOWED_ORIGINS: https://elaverick.github.io
+          RA_TURN_URLS: turn:assist.example.test:3478?transport=udp,turn:assist.example.test:3478?transport=tcp
+          RA_TURN_SHARED_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         run: docker compose -f deploy/compose.yml config --quiet
