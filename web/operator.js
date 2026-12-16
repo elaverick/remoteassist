@@ -1,0 +1,130 @@
+"use strict";
+
+const config = window.REMOTEASSIST_CONFIG || {};
+const base = (config.signallingUrl || "").replace(/\/$/, "");
+const form = document.querySelector("#join-form");
+const codeInput = document.querySelector("#pairing-code");
+const joinButton = document.querySelector("#join");
+const statusNode = document.querySelector("#operator-status");
+const viewer = document.querySelector("#viewer");
+const video = document.querySelector("#remote-screen");
+const disconnectButton = document.querySelector("#disconnect");
+
+let socket = null;
+let peer = null;
+let sessionId = null;
+let operatorToken = null;
+let remoteDescriptionSet = false;
+const pendingIce = [];
+
+function status(message) {
+  statusNode.textContent = message;
+}
+
+function send(kind, payload = {}) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ kind, payload }));
+  }
+}
+
+async function join(event) {
+  event.preventDefault();
+  if (!base || !/^https:\/\//i.test(base)) {
+    status("The HTTPS pairing service has not been configured.");
+    return;
+  }
+  joinButton.disabled = true;
+  status("Requesting session…");
+  try {
+    const response = await fetch(base + "/api/sessions/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: codeInput.value.trim() })
+    });
+    if (!response.ok) throw new Error(response.status === 429 ? "Too many attempts. Try again later." : "Session unavailable. Check the code and expiry.");
+    const data = await response.json();
+    sessionId = data.session_id;
+    operatorToken = data.operator_token;
+    socket = new WebSocket(base.replace(/^https:/i, "wss:") + "/ws/" + encodeURIComponent(sessionId));
+    socket.addEventListener("open", () => {
+      socket.send(JSON.stringify({ kind: "authenticate", token: operatorToken }));
+      status("Waiting for the recipient to approve screen sharing…");
+    });
+    socket.addEventListener("message", onMessage);
+    socket.addEventListener("close", cleanup);
+    socket.addEventListener("error", () => status("Connection error."));
+  } catch (error) {
+    status(error.message || "Unable to connect.");
+    joinButton.disabled = false;
+  }
+}
+
+async function onMessage(event) {
+  let message;
+  try { message = JSON.parse(event.data); } catch { return; }
+  if (message.kind === "connected") {
+    status("Connected to rendezvous. Waiting for recipient consent…");
+    return;
+  }
+  if (message.kind === "consent" && message.payload?.approved === true) {
+    await startPeer();
+    return;
+  }
+  if (message.kind === "answer") {
+    await peer?.setRemoteDescription(message.payload);
+    remoteDescriptionSet = true;
+    for (const candidate of pendingIce.splice(0)) await peer.addIceCandidate(candidate);
+    status("Screen sharing connected.");
+    return;
+  }
+  if (message.kind === "ice" && peer) {
+    if (remoteDescriptionSet) await peer.addIceCandidate(message.payload);
+    else pendingIce.push(message.payload);
+    return;
+  }
+  if (message.kind === "stop") cleanup();
+}
+
+async function startPeer() {
+  if (peer) return;
+  peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  peer.addTransceiver("video", { direction: "recvonly" });
+  peer.ontrack = event => {
+    video.srcObject = event.streams[0];
+    viewer.hidden = false;
+  };
+  peer.onicecandidate = event => {
+    if (event.candidate) send("ice", event.candidate.toJSON());
+  };
+  peer.onconnectionstatechange = () => {
+    if (peer && ["failed", "disconnected", "closed"].includes(peer.connectionState)) {
+      status("Media connection ended.");
+    }
+  };
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  send("offer", peer.localDescription.toJSON());
+  status("Waiting for the recipient's screen stream…");
+}
+
+function cleanup() {
+  if (peer) peer.close();
+  peer = null;
+  if (socket && socket.readyState === WebSocket.OPEN) socket.close();
+  socket = null;
+  video.srcObject = null;
+  viewer.hidden = true;
+  sessionId = null;
+  operatorToken = null;
+  remoteDescriptionSet = false;
+  pendingIce.length = 0;
+  joinButton.disabled = false;
+  status("Session ended.");
+}
+
+form.addEventListener("submit", join);
+disconnectButton.addEventListener("click", () => {
+  send("stop");
+  cleanup();
+});
+if (!base) status("Pairing service is not configured.");
