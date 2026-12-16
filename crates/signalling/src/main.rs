@@ -46,6 +46,7 @@ const RATE_LIMIT: u32 = 12;
 const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_MESSAGE_LIMIT: u32 = 120;
 const SESSION_TTL: Duration = Duration::from_secs(4 * 60 * 60);
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct AppState {
@@ -62,6 +63,7 @@ struct Session {
     operator_token_hash: MutexOption,
     recipient_connected: AtomicBool,
     operator_connected: AtomicBool,
+    pairing_redeemed: AtomicBool,
     recipient_approved: AtomicBool,
     ended: AtomicBool,
     pairing_expires_at: Instant,
@@ -180,6 +182,15 @@ async fn main() {
         pairing_pepper: Arc::new(pairing_pepper),
     };
 
+    let cleanup_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(CLEANUP_INTERVAL);
+        loop {
+            interval.tick().await;
+            prune_expired(&cleanup_state);
+        }
+    });
+
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/sessions", post(create_session))
@@ -288,6 +299,7 @@ async fn create_session(
         operator_token_hash: MutexOption::new(None),
         recipient_connected: AtomicBool::new(false),
         operator_connected: AtomicBool::new(false),
+        pairing_redeemed: AtomicBool::new(false),
         recipient_approved: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
@@ -341,6 +353,7 @@ async fn join_session(
     }
 
     let operator_token = new_secret();
+    session.pairing_redeemed.store(true, Ordering::SeqCst);
     session
         .operator_token_hash
         .set(hash_secret(&operator_token));
@@ -355,7 +368,10 @@ async fn join_session(
 fn prune_expired(state: &AppState) {
     let now = Instant::now();
     state.sessions.retain(|_, session| {
-        session.session_expires_at > now && !session.ended.load(Ordering::SeqCst)
+        session.session_expires_at > now
+            && !session.ended.load(Ordering::SeqCst)
+            && (session.pairing_expires_at > now
+                || session.pairing_redeemed.load(Ordering::SeqCst))
     });
     state.codes.retain(|_, id| {
         state.sessions.get(id).is_some_and(|session| session.pairing_expires_at > now)
@@ -621,8 +637,9 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
-        reserve_role_connection, release_role_connection, signal_message_allowed,
-        valid_kind_for_role, AppState, CreateRequest, JoinRequest, Session,
+        prune_expired, reserve_role_connection, release_role_connection,
+        signal_message_allowed, valid_kind_for_role, AppState, CreateRequest, JoinRequest,
+        Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -740,6 +757,7 @@ mod tests {
             operator_token_hash: super::MutexOption::new(None),
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
+            pairing_redeemed: AtomicBool::new(true),
             recipient_approved: AtomicBool::new(true),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
@@ -759,6 +777,54 @@ mod tests {
 
         terminate_session(&session, "recipient");
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn expired_unredeemed_sessions_are_pruned_but_redeemed_sessions_survive() {
+        let state = test_state();
+        let now = Instant::now();
+        let (unredeemed_relay, _) = tokio::sync::broadcast::channel(4);
+        let unredeemed_id = uuid::Uuid::new_v4();
+        state.sessions.insert(
+            unredeemed_id,
+            Arc::new(Session {
+                recipient_token_hash: [0; 32],
+                operator_token_hash: super::MutexOption::new(None),
+                recipient_connected: AtomicBool::new(false),
+                operator_connected: AtomicBool::new(false),
+                pairing_redeemed: AtomicBool::new(false),
+                recipient_approved: AtomicBool::new(false),
+                ended: AtomicBool::new(false),
+                pairing_expires_at: now - Duration::from_secs(5),
+                session_expires_at: now + Duration::from_secs(3600),
+                relay: unredeemed_relay,
+            }),
+        );
+        state.codes.insert("expired-code".to_owned(), unredeemed_id);
+
+        let (redeemed_relay, _) = tokio::sync::broadcast::channel(4);
+        let redeemed_id = uuid::Uuid::new_v4();
+        state.sessions.insert(
+            redeemed_id,
+            Arc::new(Session {
+                recipient_token_hash: [0; 32],
+                operator_token_hash: super::MutexOption::new(None),
+                recipient_connected: AtomicBool::new(false),
+                operator_connected: AtomicBool::new(false),
+                pairing_redeemed: AtomicBool::new(true),
+                recipient_approved: AtomicBool::new(false),
+                ended: AtomicBool::new(false),
+                pairing_expires_at: now - Duration::from_secs(5),
+                session_expires_at: now + Duration::from_secs(3600),
+                relay: redeemed_relay,
+            }),
+        );
+
+        prune_expired(&state);
+
+        assert!(!state.sessions.contains_key(&unredeemed_id));
+        assert!(!state.codes.contains_key("expired-code"));
+        assert!(state.sessions.contains_key(&redeemed_id));
     }
 
     #[test]
@@ -791,6 +857,7 @@ mod tests {
             operator_token_hash: super::MutexOption::new(None),
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(false),
+            pairing_redeemed: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
