@@ -552,10 +552,10 @@ fn hex_hash(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{client_ip, valid_kind_for_role, AppState, RateBucket};
+    use super::{client_ip, valid_kind_for_role, AppState};
     use axum::http::HeaderMap;
     use dashmap::DashMap;
-    use std::{net::{IpAddr, SocketAddr}, sync::Arc, time::Instant};
+    use std::{net::{IpAddr, SocketAddr}, sync::Arc};
 
     #[test]
     fn forwarded_ip_is_used_only_when_proxy_trust_is_enabled() {
