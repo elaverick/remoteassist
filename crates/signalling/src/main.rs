@@ -554,10 +554,24 @@ fn hex_hash(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{client_ip, valid_kind_for_role, AppState};
-    use axum::http::HeaderMap;
+    use super::{
+        client_ip, create_session, join_session, terminate_session, valid_kind_for_role,
+        AppState, JoinRequest, RateBucket, Session,
+    };
+    use axum::{
+        extract::{ConnectInfo, State},
+        http::{header, HeaderMap, HeaderValue, StatusCode},
+        Json,
+    };
     use dashmap::DashMap;
-    use std::{net::{IpAddr, SocketAddr}, sync::Arc};
+    use std::{
+        net::{IpAddr, SocketAddr},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn forwarded_ip_is_used_only_when_proxy_trust_is_enabled() {
@@ -575,6 +589,94 @@ mod tests {
 
         let untrusted = AppState { trust_proxy: false, ..state };
         assert_eq!(client_ip(&untrusted, peer, &headers), IpAddr::from([10, 0, 0, 2]).to_string());
+    }
+
+
+    fn test_state() -> AppState {
+        AppState {
+            sessions: Arc::new(DashMap::new()),
+            codes: Arc::new(DashMap::new()),
+            rates: Arc::new(DashMap::new()),
+            allowed_origins: Arc::new(vec!["https://support.example.test".to_owned()]),
+            trust_proxy: false,
+        }
+    }
+
+    fn test_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://support.example.test"),
+        );
+        headers
+    }
+
+    #[tokio::test]
+    async fn pairing_is_single_use_and_has_a_two_minute_expiry() {
+        let state = test_state();
+        let peer = ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 4321)));
+        let created = create_session(State(state.clone()), peer, test_headers())
+            .await
+            .ok()
+            .unwrap()
+            .0;
+
+        assert_eq!(created.expires_in_seconds, 120);
+        assert_eq!(created.code.len(), 9);
+
+        let joined = join_session(
+            State(state.clone()),
+            peer,
+            test_headers(),
+            Json(JoinRequest { code: created.code.clone() }),
+        )
+        .await
+        .ok()
+        .unwrap()
+        .0;
+
+        assert_eq!(joined.session_id, created.session_id);
+        assert_eq!(joined.expires_in_seconds, Duration::from_secs(4 * 60 * 60).as_secs());
+        assert_ne!(joined.operator_token, created.recipient_token);
+        assert!(state.codes.is_empty());
+
+        let second_attempt = join_session(
+            State(state),
+            peer,
+            test_headers(),
+            Json(JoinRequest { code: created.code }),
+        )
+        .await;
+        assert_eq!(second_attempt.err().unwrap().0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn termination_revokes_consent_and_notifies_peer_once() {
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let mut receiver = relay.subscribe();
+        let session = Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            operator_connected: AtomicBool::new(true),
+            recipient_approved: AtomicBool::new(true),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(60),
+            relay,
+        };
+
+        terminate_session(&session, "recipient");
+        assert!(session.ended.load(Ordering::SeqCst));
+        assert!(!session.recipient_approved.load(Ordering::SeqCst));
+
+        let notice = receiver.recv().await.unwrap();
+        assert_eq!(notice.payload["to_role"], "recipient");
+        let message: serde_json::Value =
+            serde_json::from_str(notice.payload["message"].as_str().unwrap()).unwrap();
+        assert_eq!(message["kind"], "stop");
+
+        terminate_session(&session, "recipient");
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
