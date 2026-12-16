@@ -58,6 +58,7 @@ struct AppState {
 struct Session {
     recipient_token_hash: [u8; 32],
     operator_token_hash: MutexOption,
+    recipient_connected: AtomicBool,
     operator_connected: AtomicBool,
     recipient_approved: AtomicBool,
     ended: AtomicBool,
@@ -280,6 +281,7 @@ async fn create_session(
     let session = Arc::new(Session {
         recipient_token_hash: hash_secret(&recipient_token),
         operator_token_hash: MutexOption::new(None),
+        recipient_connected: AtomicBool::new(false),
         operator_connected: AtomicBool::new(false),
         recipient_approved: AtomicBool::new(false),
         ended: AtomicBool::new(false),
@@ -433,7 +435,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         return;
     };
 
-    if role == "operator" && session.operator_connected.swap(true, Ordering::SeqCst) {
+    if !reserve_role_connection(&session, role) {
         let _ = socket.close().await;
         return;
     }
@@ -447,9 +449,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         .await
         .is_err()
     {
-        if role == "operator" {
-            session.operator_connected.store(false, Ordering::SeqCst);
-        }
+        release_role_connection(&session, role);
         return;
     }
 
@@ -466,6 +466,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     } else if session.operator_connected.load(Ordering::SeqCst) {
         let joined = serde_json::json!({"kind":"operator_joined","payload":{}});
         if socket.send(Message::Text(joined.to_string().into())).await.is_err() {
+            release_role_connection(&session, role);
             return;
         }
     }
@@ -535,10 +536,27 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         }
     }
 
-    if role == "operator" {
-        session.operator_connected.store(false, Ordering::SeqCst);
-    }
+    release_role_connection(&session, role);
     terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+}
+
+fn reserve_role_connection(session: &Session, role: &str) -> bool {
+    let connected = match role {
+        "recipient" => &session.recipient_connected,
+        "operator" => &session.operator_connected,
+        _ => return false,
+    };
+    connected
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+}
+
+fn release_role_connection(session: &Session, role: &str) {
+    match role {
+        "recipient" => session.recipient_connected.store(false, Ordering::SeqCst),
+        "operator" => session.operator_connected.store(false, Ordering::SeqCst),
+        _ => {}
+    }
 }
 
 fn terminate_session(session: &Session, notify_role: &str) {
@@ -580,7 +598,8 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
-        valid_kind_for_role, AppState, JoinRequest, Session,
+        reserve_role_connection, release_role_connection, valid_kind_for_role, AppState,
+        JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -690,6 +709,7 @@ mod tests {
         let session = Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
             recipient_approved: AtomicBool::new(true),
             ended: AtomicBool::new(false),
@@ -710,6 +730,31 @@ mod tests {
 
         terminate_session(&session, "recipient");
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn each_session_allows_only_one_connection_per_role() {
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let session = Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            recipient_connected: AtomicBool::new(false),
+            operator_connected: AtomicBool::new(false),
+            recipient_approved: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(60),
+            relay,
+        };
+
+        assert!(reserve_role_connection(&session, "recipient"));
+        assert!(!reserve_role_connection(&session, "recipient"));
+        assert!(reserve_role_connection(&session, "operator"));
+        assert!(!reserve_role_connection(&session, "operator"));
+
+        release_role_connection(&session, "recipient");
+        assert!(reserve_role_connection(&session, "recipient"));
+        assert!(!reserve_role_connection(&session, "unknown"));
     }
 
     #[test]
