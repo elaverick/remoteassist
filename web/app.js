@@ -13,6 +13,7 @@ const consentPanel = document.querySelector("#consent-panel");
 const approveButton = document.querySelector("#approve");
 const rejectButton = document.querySelector("#reject");
 const fingerprintNode = document.querySelector("#peer-fingerprint");
+const fingerprintConfirm = document.querySelector("#fingerprint-confirm");
 const sharingPanel = document.querySelector("#sharing-panel");
 const preview = document.querySelector("#local-preview");
 const stopButton = document.querySelector("#stop");
@@ -142,8 +143,10 @@ async function onMessage(event) {
       return;
     }
     fingerprintNode.textContent = formatFingerprint(fingerprint);
+    fingerprintConfirm.checked = false;
+    fingerprintConfirm.disabled = false;
+    approveButton.disabled = true;
     consentPanel.hidden = false;
-    approveButton.disabled = false;
     status("Compare the fingerprint with your IT professional before sharing.");
     return;
   }
@@ -231,6 +234,8 @@ function stopSession(notifyPeer = true) {
   stopLocalMedia();
   consentPanel.hidden = true;
   fingerprintNode.textContent = "";
+  fingerprintConfirm.checked = false;
+  fingerprintConfirm.disabled = true;
   approveButton.disabled = true;
   if (socket && socket.readyState === WebSocket.OPEN) {
     if (notifyPeer) send("stop");
@@ -245,6 +250,9 @@ function stopSession(notifyPeer = true) {
 }
 
 startButton.addEventListener("click", startSession);
+fingerprintConfirm.addEventListener("change", () => {
+  approveButton.disabled = !fingerprintConfirm.checked;
+});
 approveButton.addEventListener("click", approveScreenShare);
 rejectButton.addEventListener("click", () => {
   void applySessionEvent(4);
