@@ -135,8 +135,15 @@ struct ErrorResponse {
     error: &'static str,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ClientEnvelope {
+    kind: String,
+    payload: serde_json::Value,
+    sequence: u64,
+}
+
+#[derive(Clone, Serialize)]
 struct RelayEnvelope {
     kind: String,
     payload: serde_json::Value,
@@ -548,6 +555,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
 
     let mut signal_window_started = Instant::now();
     let mut signal_attempts = 0;
+    let mut last_sequence = 0u64;
     let session_deadline = tokio::time::Instant::from_std(session.session_expires_at);
     if role == "operator"
         && session.recipient_connected.load(Ordering::SeqCst)
@@ -589,10 +597,18 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                         ) {
                             break;
                         }
-                        if let Ok(envelope) = serde_json::from_str::<RelayEnvelope>(&text) {
-                            if !valid_kind_for_role(role, &envelope.kind) {
-                                continue;
-                            }
+                        let envelope = match serde_json::from_str::<ClientEnvelope>(&text) {
+                            Ok(envelope) => envelope,
+                            Err(_) => break,
+                        };
+                        if !sequence_is_next(last_sequence, envelope.sequence) {
+                            break;
+                        }
+                        last_sequence = envelope.sequence;
+                        if !valid_kind_for_role(role, &envelope.kind) {
+                            continue;
+                        }
+                        {
                             if envelope.kind == "stop" {
                                 terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
                                 break;
@@ -616,7 +632,6 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                                     payload: serde_json::json!({"message": text, "to_role": if role == "recipient" {"operator"} else {"recipient"}}),
                                 });
                             }
-                        }
                     }
                     Some(Ok(Message::Ping(data))) => {
                         if !signal_message_allowed(
@@ -653,6 +668,10 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
 
     release_role_connection(&session, role);
     terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+}
+
+fn sequence_is_next(previous: u64, received: u64) -> bool {
+    previous.checked_add(1) == Some(received)
 }
 
 fn signal_message_allowed(window_started: &mut Instant, attempts: &mut u32, now: Instant) -> bool {
@@ -741,7 +760,7 @@ enum SignalDecision {
 fn validate_signal_transition(
     session: &Session,
     role: &str,
-    envelope: &RelayEnvelope,
+    envelope: &ClientEnvelope,
 ) -> SignalDecision {
     if session.ended.load(Ordering::SeqCst) {
         return SignalDecision::Reject;
@@ -820,8 +839,8 @@ mod tests {
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
         parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
         release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
-        validate_signal_transition, SignalDecision, AppState, CreateRequest,
-        JoinRequest, Notify, RelayEnvelope, Session,
+        validate_signal_transition, SignalDecision, sequence_is_next, AppState,
+        ClientEnvelope, CreateRequest, JoinRequest, Notify, RelayEnvelope, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -1070,6 +1089,15 @@ mod tests {
             start + Duration::from_secs(10)
         ));
         assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn message_sequences_must_be_strictly_increasing_without_gaps() {
+        assert!(sequence_is_next(0, 1));
+        assert!(sequence_is_next(1, 2));
+        assert!(!sequence_is_next(1, 1));
+        assert!(!sequence_is_next(1, 3));
+        assert!(!sequence_is_next(u64::MAX, 0));
     }
 
     #[test]
