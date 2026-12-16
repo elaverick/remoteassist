@@ -2045,6 +2045,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "remoteassist-recipient"
+version = "0.1.0"
+dependencies = [
+ "rand 0.9.5",
+ "remoteassist-protocol",
+ "tao",
+ "wry",
+]
+
+[[package]]
 name = "remoteassist-signalling"
 version = "0.1.0"
 dependencies = [
