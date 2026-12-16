@@ -28,7 +28,9 @@ let iceServers = null;
 let expiryTimer = null;
 let sessionState = 0;
 let remoteDescriptionSet = false;
+let localDescriptionReady = false;
 const pendingIce = [];
+const pendingLocalIce = [];
 
 function status(message) {
   statusNode.textContent = message;
@@ -154,7 +156,10 @@ async function onMessage(event) {
     if (!peer) {
       peer = new RTCPeerConnection({ iceServers });
       peer.onicecandidate = event => {
-        if (event.candidate) send("ice", event.candidate.toJSON());
+        if (!event.candidate) return;
+        const candidate = event.candidate.toJSON();
+        if (localDescriptionReady) send("ice", candidate);
+        else pendingLocalIce.push(candidate);
       };
     }
     await peer.setRemoteDescription(message.payload);
@@ -214,6 +219,8 @@ async function approveScreenShare() {
     if (!(await applySessionEvent(1))) return;
     send("consent", { approved: true });
     send("answer", peer.localDescription.toJSON());
+    localDescriptionReady = true;
+    for (const candidate of pendingLocalIce.splice(0)) send("ice", candidate);
     consentPanel.hidden = true;
     sharingPanel.hidden = false;
     status("Your screen is being shared. You can stop at any time.");
@@ -248,7 +255,9 @@ function stopLocalMedia() {
   stream = null;
   preview.srcObject = null;
   remoteDescriptionSet = false;
+  localDescriptionReady = false;
   pendingIce.length = 0;
+  pendingLocalIce.length = 0;
   sharingPanel.hidden = true;
 }
 
