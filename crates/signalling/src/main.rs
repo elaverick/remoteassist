@@ -4,7 +4,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -18,11 +18,13 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use dashmap::DashMap;
 use futures_util::SinkExt;
 use hmac::{Hmac, Mac};
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
+use sha1::Sha1;
 use sha2::Sha256;
 use tokio::sync::{broadcast, Notify, OwnedSemaphorePermit, Semaphore};
 use tower_http::{
@@ -65,6 +67,7 @@ struct AppState {
     trust_proxy: bool,
     pairing_pepper: Arc<[u8; 32]>,
     session_slots: Arc<Semaphore>,
+    turn_config: Option<TurnConfig>,
 }
 
 struct Session {
@@ -82,12 +85,30 @@ struct Session {
     ended: AtomicBool,
     pairing_expires_at: Instant,
     session_expires_at: Instant,
+    turn_expires_unix: u64,
     relay: broadcast::Sender<RelayEnvelope>,
 }
 
 struct RateBucket {
     window_started: Instant,
     attempts: u32,
+}
+
+#[derive(Clone)]
+struct TurnConfig {
+    urls: Vec<String>,
+    shared_secret: Arc<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct IceServer {
+    urls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential: Option<String>,
+    #[serde(rename = "credentialType", skip_serializing_if = "Option::is_none")]
+    credential_type: Option<String>,
 }
 
 struct MutexOption(std::sync::Mutex<Option<[u8; 32]>>);
@@ -116,6 +137,7 @@ struct CreateResponse {
     code: String,
     recipient_token: String,
     expires_in_seconds: u64,
+    ice_servers: Vec<IceServer>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +155,7 @@ struct JoinResponse {
     session_id: Uuid,
     operator_token: String,
     expires_in_seconds: u64,
+    ice_servers: Vec<IceServer>,
 }
 
 #[derive(Serialize)]
@@ -196,6 +219,16 @@ async fn main() {
         .map(|value| value.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
+    let turn_urls = std::env::var("RA_TURN_URLS").unwrap_or_default();
+    let turn_secret = std::env::var("RA_TURN_SHARED_SECRET").unwrap_or_default();
+    let turn_config = match parse_turn_config(&turn_urls, &turn_secret) {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(%error, "Invalid TURN configuration");
+            std::process::exit(2);
+        }
+    };
+
     let mut pairing_pepper = [0u8; 32];
     rng().fill_bytes(&mut pairing_pepper);
 
@@ -207,6 +240,7 @@ async fn main() {
         trust_proxy,
         pairing_pepper: Arc::new(pairing_pepper),
         session_slots: Arc::new(Semaphore::new(MAX_ACTIVE_SESSIONS)),
+        turn_config,
     };
 
     let cleanup_state = state.clone();
@@ -247,6 +281,94 @@ async fn main() {
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
+}
+
+fn unix_time_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn parse_turn_url(raw: &str) -> Result<String, String> {
+    let (scheme, remainder) = if let Some(value) = raw.strip_prefix("turns:") {
+        ("turns:", value)
+    } else if let Some(value) = raw.strip_prefix("turn:") {
+        ("turn:", value)
+    } else {
+        return Err("TURN URLs must use turn: or turns:".to_owned());
+    };
+    let (authority, query) = remainder.split_once('?').unwrap_or((remainder, ""));
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('/')
+        || authority.contains('#')
+        || authority.contains('\\')
+    {
+        return Err("TURN URL must contain only a host, optional port and supported transport query".to_owned());
+    }
+    let parsed = Url::parse(&format!("https://{authority}/"))
+        .map_err(|_| "TURN URL has an invalid host or port".to_owned())?;
+    if parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("TURN URL has an invalid host or port".to_owned());
+    }
+    let suffix = match query {
+        "" => String::new(),
+        "transport=udp" | "transport=tcp" => format!("?{query}"),
+        _ => return Err("TURN URL supports only transport=udp or transport=tcp".to_owned()),
+    };
+    Ok(format!("{scheme}{authority}{suffix}"))
+}
+
+fn parse_turn_config(urls: &str, shared_secret: &str) -> Result<Option<TurnConfig>, String> {
+    let configured_urls = urls
+        .split(',')
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(parse_turn_url)
+        .collect::<Result<Vec<_>, _>>()?;
+    if configured_urls.is_empty() && shared_secret.is_empty() {
+        return Ok(None);
+    }
+    if configured_urls.is_empty() || shared_secret.is_empty() {
+        return Err("RA_TURN_URLS and RA_TURN_SHARED_SECRET must be configured together".to_owned());
+    }
+    if shared_secret.as_bytes().len() < 32 {
+        return Err("RA_TURN_SHARED_SECRET must contain at least 32 bytes".to_owned());
+    }
+    Ok(Some(TurnConfig {
+        urls: configured_urls,
+        shared_secret: Arc::new(shared_secret.to_owned()),
+    }))
+}
+
+fn build_ice_servers(config: Option<&TurnConfig>, session_id: Uuid, expires_at: u64) -> Vec<IceServer> {
+    let mut servers = vec![IceServer {
+        urls: vec!["stun:stun.l.google.com:19302".to_owned()],
+        username: None,
+        credential: None,
+        credential_type: None,
+    }];
+    if let Some(config) = config {
+        let username = format!("{expires_at}:{session_id}");
+        let mut mac = Hmac::<Sha1>::new_from_slice(config.shared_secret.as_bytes())
+            .expect("HMAC accepts keys of any length");
+        mac.update(username.as_bytes());
+        let credential = STANDARD.encode(mac.finalize().into_bytes());
+        servers.push(IceServer {
+            urls: config.urls.clone(),
+            username: Some(username),
+            credential: Some(credential),
+            credential_type: Some("password".to_owned()),
+        });
+    }
+    servers
 }
 
 fn parse_allowed_origins(raw: &str) -> Result<Vec<String>, String> {
@@ -367,6 +489,7 @@ async fn create_session(
     };
 
     let now = Instant::now();
+    let turn_expires_unix = unix_time_now().saturating_add(SESSION_TTL.as_secs());
     let session = Arc::new(Session {
         recipient_token_hash: hash_secret(&recipient_token),
         operator_token_hash: MutexOption::new(None),
@@ -382,6 +505,7 @@ async fn create_session(
         ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
         session_expires_at: now + SESSION_TTL,
+        turn_expires_unix,
         relay,
     });
     state.sessions.insert(id, session);
@@ -391,6 +515,7 @@ async fn create_session(
         code,
         recipient_token,
         expires_in_seconds: CODE_TTL_SECONDS,
+        ice_servers: build_ice_servers(state.turn_config.as_ref(), id, turn_expires_unix),
     }))
 }
 
@@ -443,6 +568,7 @@ async fn join_session(
         session_id: id,
         operator_token,
         expires_in_seconds: SESSION_TTL.as_secs(),
+        ice_servers: build_ice_servers(state.turn_config.as_ref(), id, session.turn_expires_unix),
     }))
 }
 
@@ -867,8 +993,9 @@ mod tests {
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
         parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
         release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
-        validate_signal_transition, SignalDecision, sequence_is_next, AppState,
-        ClientEnvelope, CreateRequest, JoinRequest, Notify, Session,
+        validate_signal_transition, SignalDecision, sequence_is_next, build_ice_servers,
+        parse_turn_config, parse_turn_url, AppState, ClientEnvelope, CreateRequest, JoinRequest,
+        Notify, Session, TurnConfig,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -884,6 +1011,53 @@ mod tests {
         },
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn turn_urls_are_limited_to_supported_schemes_and_transports() {
+        assert_eq!(
+            parse_turn_url("turn:turn.example.test:3478?transport=udp").unwrap(),
+            "turn:turn.example.test:3478?transport=udp"
+        );
+        assert_eq!(
+            parse_turn_url("turns:turn.example.test:5349").unwrap(),
+            "turns:turn.example.test:5349"
+        );
+        assert!(parse_turn_url("stun:stun.example.test").is_err());
+        assert!(parse_turn_url("turn:user@turn.example.test").is_err());
+        assert!(parse_turn_url("turn:turn.example.test/path").is_err());
+        assert!(parse_turn_url("turn:turn.example.test?transport=bogus").is_err());
+    }
+
+    #[test]
+    fn turn_credentials_are_ephemeral_and_only_returned_when_configured() {
+        let id = Uuid::new_v4();
+        assert_eq!(build_ice_servers(None, id, 1234).len(), 1);
+        let config = TurnConfig {
+            urls: vec!["turn:turn.example.test:3478?transport=udp".to_owned()],
+            shared_secret: Arc::new("0123456789abcdef0123456789abcdef".to_owned()),
+        };
+        let servers = build_ice_servers(Some(&config), id, 1234);
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[1].username.as_deref(), Some(format!("1234:{id}").as_str()));
+        assert!(servers[1].credential.as_ref().is_some_and(|value| !value.is_empty()));
+        assert_eq!(servers[1].credential_type.as_deref(), Some("password"));
+        assert_ne!(
+            servers[1].credential,
+            build_ice_servers(Some(&config), id, 1235)[1].credential
+        );
+    }
+
+    #[test]
+    fn turn_configuration_requires_urls_and_a_long_shared_secret() {
+        assert!(parse_turn_config("", "").unwrap().is_none());
+        assert!(parse_turn_config("turn:turn.example.test", "").is_err());
+        assert!(parse_turn_config("", "0123456789abcdef0123456789abcdef").is_err());
+        assert!(parse_turn_config("turn:turn.example.test", "short").is_err());
+        assert!(parse_turn_config(
+            "turn:turn.example.test:3478?transport=udp,turns:turn.example.test:5349",
+            "0123456789abcdef0123456789abcdef"
+        ).unwrap().is_some());
+    }
 
     #[test]
     fn allowed_origins_must_be_canonical_https_origins() {
@@ -918,6 +1092,7 @@ mod tests {
             trust_proxy: true,
             pairing_pepper: Arc::new([7; 32]),
             session_slots: Arc::new(super::Semaphore::new(super::MAX_ACTIVE_SESSIONS)),
+            turn_config: None,
         };
         let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
         let mut headers = HeaderMap::new();
@@ -939,6 +1114,7 @@ mod tests {
             trust_proxy: false,
             pairing_pepper: Arc::new([7; 32]),
             session_slots: Arc::new(super::Semaphore::new(super::MAX_ACTIVE_SESSIONS)),
+            turn_config: None,
         }
     }
 
@@ -1014,6 +1190,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(60),
+            turn_expires_unix: 0,
             relay,
         };
 
@@ -1151,6 +1328,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(3600),
+            turn_expires_unix: 0,
             relay,
         };
         let offer = ClientEnvelope { kind: "offer".into(), payload: serde_json::json!({"type":"offer","sdp":"v=0"}), sequence: 1 };
@@ -1191,6 +1369,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(3600),
+            turn_expires_unix: 0,
             relay,
         });
 
@@ -1221,6 +1400,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(3600),
+            turn_expires_unix: 0,
             relay,
         });
 
@@ -1253,6 +1433,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(3600),
+            turn_expires_unix: 0,
             relay,
         };
 
@@ -1279,6 +1460,7 @@ mod tests {
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
             session_expires_at: Instant::now() + Duration::from_secs(60),
+            turn_expires_unix: 0,
             relay,
         };
 
