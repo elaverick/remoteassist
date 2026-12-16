@@ -22,11 +22,21 @@ jobs:
       - run: cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
   dependency-lock:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Generate reproducible workspace lockfile
         run: cargo generate-lockfile
+      - name: Publish lockfile on automation branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B automation/cargo-lockfile
+          git add Cargo.lock
+          git diff --cached --quiet || git commit -m "build: lock workspace dependencies"
+          git push --force origin automation/cargo-lockfile
       - uses: actions/upload-artifact@v4
         with:
           name: remoteassist-cargo-lockfile
