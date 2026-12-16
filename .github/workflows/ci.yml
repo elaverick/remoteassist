@@ -18,6 +18,8 @@ jobs:
           components: rustfmt, clippy
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
   web:
     runs-on: ubuntu-latest
     steps:
