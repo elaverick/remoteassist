@@ -30,5 +30,6 @@ jobs:
       - run: node --check web/app.js
       - run: node --check web/operator.js
       - run: node --check web/config.js
+      - run: node --check web/wasm-core.js
       - name: Verify static entry points
-        run: test -s web/index.html && test -s web/operator.html && test -s web/styles.css && test -s web/app.js && test -s web/operator.js && test -s web/config.js
+        run: test -s web/index.html && test -s web/operator.html && test -s web/styles.css && test -s web/app.js && test -s web/operator.js && test -s web/config.js && test -s web/wasm-core.js
