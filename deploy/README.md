@@ -24,7 +24,7 @@ docker compose -f compose.yml up -d --build
 docker compose -f compose.yml logs -f
 ```
 
-Caddy obtains and renews a TLS certificate automatically. The Rust service listens only on the private Compose network; do not publish port 8080 directly to the internet. The Compose file enables `RA_TRUST_PROXY` because Caddy is the only route to the service; the service then uses Caddy's forwarded client address for rate limiting. Do not enable this setting if clients can reach the Rust service directly.
+Caddy obtains and renews a TLS certificate automatically. The Rust service listens only on the private Compose network; do not publish port 8080 directly to the internet. The Compose file enables `RA_TRUST_PROXY` because Caddy is the only route to the service. Caddy overwrites `X-Remote-Addr` with the TCP peer address it actually sees, and the Rust service uses only that header for rate limiting. Do not enable this setting if clients can reach the Rust service directly.
 
 Check health:
 
