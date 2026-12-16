@@ -42,8 +42,8 @@ services:
       - --no-multicast-peers
       - --no-cli
       - --listening-port=3478
-      - --min-port=49160
-      - --max-port=49200
+      - --min-port=49152
+      - --max-port=65535
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
