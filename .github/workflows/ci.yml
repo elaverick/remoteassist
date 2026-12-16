@@ -62,12 +62,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build signalling container
         run: docker build --tag remoteassist-signalling:ci .
+      - name: Install deployment validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends caddy coturn
       - name: Validate Caddy reverse-proxy configuration
         run: |
-          docker run --rm \
-            -e RA_DOMAIN=assist.example.test \
-            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          RA_DOMAIN=assist.example.test caddy validate --config deploy/Caddyfile --adapter caddyfile
       - name: Validate deployment Compose configuration
         env:
           RA_DOMAIN: assist.example.test
@@ -84,9 +85,7 @@ jobs:
             docker rm -f "$name" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          docker pull coturn/coturn:4.19.2-r0
-          docker run --detach --name "$name" --network host --cap-drop ALL --cap-add NET_BIND_SERVICE \
-            coturn/coturn:4.19.2-r0 \
+          turnserver --daemon --pidfile=/tmp/remoteassist-coturn.pid --log-file=stdout \
             -n --log-file=stdout \
             --use-auth-secret \
             --static-auth-secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
@@ -108,9 +107,11 @@ jobs:
             --user-quota=4 --total-quota=8000 --no-cli \
             --listening-port=3478 --min-port=49152 --max-port=65535
           for attempt in $(seq 1 10); do
-            state=$(docker inspect --format '{{.State.Status}}' "$name")
-            [ "$state" = running ] && exit_code=0 && break
-            [ "$state" = exited ] && { docker logs "$name"; exit 1; }
+            if kill -0 "$(cat /tmp/remoteassist-coturn.pid)" 2>/dev/null; then
+              exit_code=0
+              break
+            fi
             sleep 1
           done
           test "${exit_code:-1}" -eq 0
+          kill "$(cat /tmp/remoteassist-coturn.pid)" 2>/dev/null || true
