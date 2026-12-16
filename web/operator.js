@@ -19,11 +19,34 @@ let outgoingSequence = 0;
 let peer = null;
 let sessionId = null;
 let operatorToken = null;
+let iceServers = null;
 let remoteDescriptionSet = false;
 const pendingIce = [];
 
 function status(message) {
   statusNode.textContent = message;
+}
+
+function validateIceServers(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("The support service did not provide network connectivity settings.");
+  }
+  return value.map(server => {
+    const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+    if (urls.length === 0 || urls.some(url => typeof url !== "string" || !/^(stun|stuns|turn|turns):/i.test(url))) {
+      throw new Error("The support service returned invalid network connectivity settings.");
+    }
+    const result = { urls };
+    if (server.username !== undefined) {
+      if (typeof server.username !== "string" || typeof server.credential !== "string") {
+        throw new Error("The support service returned invalid TURN credentials.");
+      }
+      result.username = server.username;
+      result.credential = server.credential;
+      if (server.credentialType !== undefined) result.credentialType = server.credentialType;
+    }
+    return result;
+  });
 }
 
 function send(kind, payload = {}) {
@@ -55,6 +78,7 @@ async function join(event) {
     const data = await response.json();
     sessionId = data.session_id;
     operatorToken = data.operator_token;
+    iceServers = validateIceServers(data.ice_servers);
     outgoingSequence = 0;
     socket = new WebSocket(base.replace(/^https:/i, "wss:") + "/ws/" + encodeURIComponent(sessionId));
     socket.addEventListener("open", () => {
@@ -103,7 +127,7 @@ async function onMessage(event) {
 
 async function startPeer() {
   if (peer) return;
-  peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  peer = new RTCPeerConnection({ iceServers });
   peer.addTransceiver("video", { direction: "recvonly" });
   peer.ontrack = event => {
     video.srcObject = event.streams[0];
@@ -151,6 +175,7 @@ function cleanup() {
   fingerprintNode.textContent = "";
   sessionId = null;
   operatorToken = null;
+  iceServers = null;
   remoteDescriptionSet = false;
   pendingIce.length = 0;
   joinButton.disabled = false;
