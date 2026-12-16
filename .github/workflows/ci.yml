@@ -26,5 +26,7 @@ jobs:
         with:
           node-version: 22
       - run: node --check web/app.js
+      - run: node --check web/operator.js
+      - run: node --check web/config.js
       - name: Verify static entry points
-        run: test -s web/index.html && test -s web/styles.css && test -s web/app.js
+        run: test -s web/index.html && test -s web/operator.html && test -s web/styles.css && test -s web/app.js && test -s web/operator.js && test -s web/config.js
