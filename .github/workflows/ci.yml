@@ -68,3 +68,8 @@ jobs:
             -e RA_DOMAIN=assist.example.test \
             -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Validate deployment Compose configuration
+        env:
+          RA_DOMAIN: assist.example.test
+          RA_ALLOWED_ORIGINS: https://elaverick.github.io
+        run: docker compose -f deploy/compose.yml config --quiet
