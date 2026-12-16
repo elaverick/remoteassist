@@ -1,78 +1,76 @@
 # RemoteAssist
 
-A browser-first, consent-driven remote assistance tool. The recipient should be able to start a support session from a static HTTPS page; the IT professional uses a native Rust application.
+A native, consent-driven remote assistance tool for helping people with their home PCs. The recipient and IT professional each run a lightweight Windows application. A Rust signalling service coordinates pairing; WebRTC carries encrypted screen and input traffic.
 
-> **Status: working prototype under active development. Not production-ready and not yet capable of remote input control.** The repository now contains a Rust signalling service, one-time pairing, a browser screen-sharing flow, WebAssembly pairing validation, a browser operator prototype, and a Rust desktop WebView shell. The end-to-end deployment still needs configuration and security review. Do not use it to access real machines or transmit sensitive information.
+> **Status: working prototype under active development. Not production-ready.** The repository currently contains the Rust signalling service, one-time pairing, a browser screen-sharing prototype, TURN support and an early operator desktop shell. Native recipient screen capture and remote input are the next major implementation milestone. Do not use it to access real machines or transmit sensitive information.
 
-## Goals
+## Product direction
 
-- Recipient joins from a browser; no installer for the initial screen-sharing workflow.
-- IT professional uses a Rust desktop client.
-- Short, human-friendly pairing code with strict expiry, one-time redemption and online rate limiting.
-- WebRTC for peer media/data; a signalling service coordinates rendezvous and ICE.
-- Explicit, revocable consent; no unattended access.
-- Static recipient site deployable to GitHub Pages.
+RemoteAssist is moving to a **native executable on both ends**:
 
-## Important browser boundary
+1. The recipient downloads and runs RemoteAssist. No browser extension, browser permission workflow, permanently installed service or administrator rights should be required for ordinary interactive desktop support.
+2. The recipient is shown an eight-character uppercase Crockford Base32 pairing code (XXXX-XXXX) with a two-minute redemption window.
+3. The IT professional runs the operator application and enters the code.
+4. The recipient explicitly approves the support session and interactive control. The session has a persistent visible indicator and an immediate stop button.
+5. Both applications close the session and discard ephemeral credentials when support ends.
 
-A normal web page can request screen capture using `getDisplayMedia()` after a user gesture and browser permission. It **cannot inject arbitrary operating-system mouse or keyboard input**, enumerate/control arbitrary processes, or bypass OS security boundaries. Therefore:
+The first supported recipient platform is Windows 10/11 x64. Keep the protocol and core session logic portable so Linux and macOS can follow, but do not delay the Windows product for cross-platform abstractions.
 
-1. Browser-only recipient mode can share a screen and receive guidance.
-2. Full remote mouse/keyboard control requires a recipient-side privileged component (Rust helper, signed browser extension + native messaging host, or an OS-specific remote-control API).
-3. The initial design keeps that helper optional and makes the limitation explicit. We must not claim LogMeIn-equivalent control until the helper exists.
-
-## Planned components
+## Architecture
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| Recipient web client | Rust/WASM where useful, TypeScript browser glue | Pairing UI, consent, screen capture, WebRTC |
-| IT console | Rust native WebView application | Launches the hosted operator console; remote view currently uses browser WebRTC |
-| Signalling service | Rust | Pairing lifecycle, authenticated signalling, rate limits |
-| TURN | coturn or managed TURN | Connectivity fallback; relays encrypted WebRTC packets |
-| Optional recipient helper | Rust, OS-specific backends | Approved input injection and richer desktop integration |
+| Recipient application | Rust native Windows executable | Pairing, consent, screen capture, input injection, session indicator and stop control |
+| Operator application | Rust native desktop application | Pairing, remote display, keyboard/mouse controls and session management |
+| Shared protocol | Rust crate | Authenticated messages, input events, session state and versioning |
+| Signalling service | Rust | Pairing lifecycle, authenticated signalling, rate limits and ICE configuration |
+| Media/data transport | WebRTC | Encrypted screen media and reliable/unreliable control data channels |
+| TURN | coturn | Connectivity fallback for restrictive home routers and carrier-grade NAT |
 
-The static web client can live on GitHub Pages. GitHub Pages cannot run the signalling or TURN service; those require a separately hosted service. The page must fail closed if the configured signalling endpoint is absent.
+The existing static browser recipient page and browser operator UI are prototypes and useful test tools, not the intended end-user experience. Keep them available during development until the native applications have equivalent functionality; then retire or demote them to diagnostics.
+
+GitHub Pages can continue to host documentation and prototype builds, but it does not run signalling or TURN. Those services require separate hosting. Neither home PC should need inbound router ports opened: both clients establish outbound connections, using TURN when direct connectivity fails.
+
+## Remote-control design
+
+- Use Windows Graphics Capture (or an appropriate Windows capture API) for desktop capture.
+- Use SendInput for ordinary mouse and keyboard injection.
+- Run as the logged-in user, without elevation, service installation or persistence.
+- Do not attempt to bypass Windows secure desktop, UAC consent screens, lock screens or other protected input boundaries.
+- Make screen viewing and interactive control separately consented capabilities.
+- Validate every control message, bound rates and payload sizes, and reject input until the recipient has explicitly enabled control.
+- Keep a prominent always-visible session indicator and immediate stop action.
+- No unattended access, stealth, hidden persistence, credential collection or automatic reconnection.
 
 ## Security principles
 
-- A pairing code is a locator, **not an authentication factor**. It is backed by a separate high-entropy session token, single-use redemption and server-side rate limits.
-- The current browser flow asks the recipient to compare the operator's DTLS fingerprint over an independent channel before sharing. Mutual peer identity/key confirmation is still required before any remote input capability is introduced.
+- A pairing code is a locator, **not an authentication factor**. It is backed by separate high-entropy session credentials, single-use redemption and server-side rate limits.
+- Bind a session to both participants' ephemeral public keys. Show a short authentication fingerprint to both ends and require independent confirmation before enabling control.
+- WebRTC DTLS-SRTP protects media and DTLS protects data channels. Signalling requires HTTPS/WSS and authenticated messages; encryption alone does not authenticate the intended human.
 - Generate codes with a cryptographically secure RNG; store only a keyed hash server-side; enforce single-use redemption, expiry, per-IP and per-session throttles, and generic error responses.
-- Bind a session to both participants' ephemeral public keys. Show a short authentication fingerprint to both ends and require confirmation before enabling control.
-- WebRTC DTLS-SRTP protects media and DTLS protects data channels. Signalling still needs HTTPS/WSS and authenticated messages; encryption alone does not authenticate the intended human.
-- No screen capture before the recipient's explicit browser action. No input control before a separate, explicit consent action.
-- Persistent visible session indicator, immediate stop button, inactivity timeout, and audit events that exclude screen contents and secrets.
-- No unattended access, stealth, privilege escalation, credential collection, or hidden persistence.
+- No capture or input before explicit recipient consent.
 - Dependencies must be pinned/reviewed; releases should be signed; CI should run tests, formatting, linting and dependency/security checks.
+- Treat the signalling service and TURN relay as untrusted transport for end-to-end encrypted peer traffic.
 
-## Repository layout (target)
+## Repository layout
 
 ```
-web/                 Static recipient site (GitHub Pages)
-crates/protocol/     Shared wire types and validation
-crates/signalling/   Pairing and signalling service
-crates/operator/     Rust IT professional desktop application
-crates/recipient/    Optional Rust recipient helper
-docs/                Architecture, threat model, deployment
-.github/workflows/   CI and Pages deployment
+web/                  Browser prototype and diagnostics
+crates/protocol/      Shared pairing and wire protocol
+crates/signalling/    Pairing and signalling service
+crates/operator/      IT professional desktop application (currently early shell)
+crates/recipient/     Recipient Windows application (next major component)
+deploy/               Signalling, Caddy and coturn deployment
+docs/                 Architecture, threat model and deployment guidance
+.github/workflows/    CI, Pages and release workflows
 ```
 
 ## Development
 
-The first browser screen-sharing path and Rust rendezvous service are implemented as a prototype. The recipient client remains static-hostable and uses a small Rust/WebAssembly core for pairing-code validation. The native Rust operator shell is being brought up; it hosts the operator web console and does not yet provide native input injection. Full remote control, peer identity confirmation, TURN, persistent session storage, signed releases and independent security review remain release blockers.
+The Rust rendezvous service, pairing flow, TURN credential issuance and browser screen-sharing prototype are implemented. The native operator shell currently hosts the web operator UI; it is not yet a complete native console. The recipient executable, native desktop capture, input injection and full end-to-end session tests remain outstanding.
 
-## Operator desktop
-
-The Rust desktop shell embeds the hosted operator console; the recipient does not need an installer for browser screen sharing.
-
-- Build locally with `cargo build --release -p remoteassist-operator`.
-- Run with `cargo run -p remoteassist-operator`.
-- On Windows, the system WebView2 runtime is required. On Linux, WebKitGTK 4.1 development/runtime libraries are required.
-- Set `REMOTEASSIST_OPERATOR_URL` only when testing a trusted alternate HTTPS deployment.
-- The `Build operator binaries` workflow produces Windows x64 and Linux x64 artifacts on manual dispatch or a version tag.
-
-The desktop shell currently hosts the web console; it does not yet implement native OS input control.
+The first release target is Windows 10/11 x64. The recipient should be a portable, signed executable that runs without installation or administrator privileges for normal desktop sessions. Do not add a background service or automatic startup.
 
 ## Deployment
 
-Enable **GitHub Pages → GitHub Actions** in repository settings. The workflow compiles the WASM protocol core and publishes `web/` on pushes to `main`. Set the repository Actions variable `REMOTEASSIST_SIGNAL_URL` to the public HTTPS origin after deploying the signalling service. See [deploy/README.md](deploy/README.md) for the complete setup.
+The signalling service and TURN relay are separate from static hosting. See [deploy/README.md](deploy/README.md) for deployment configuration. The existing GitHub Pages workflow remains useful for the browser prototype while native applications are developed.
