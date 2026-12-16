@@ -60,6 +60,18 @@ docs/                Architecture, threat model, deployment
 
 The first browser screen-sharing path and Rust rendezvous service are implemented as a prototype. The recipient client remains static-hostable and uses a small Rust/WebAssembly core for pairing-code validation. The native Rust operator shell is being brought up; it hosts the operator web console and does not yet provide native input injection. Full remote control, peer identity confirmation, TURN, persistent session storage, signed releases and independent security review remain release blockers.
 
+## Operator desktop
+
+The Rust desktop shell embeds the hosted operator console; the recipient does not need an installer for browser screen sharing.
+
+- Build locally with `cargo build --release -p remoteassist-operator`.
+- Run with `cargo run -p remoteassist-operator`.
+- On Windows, the system WebView2 runtime is required. On Linux, WebKitGTK 4.1 development/runtime libraries are required.
+- Set `REMOTEASSIST_OPERATOR_URL` only when testing a trusted alternate HTTPS deployment.
+- The `Build operator binaries` workflow produces Windows x64 and Linux x64 artifacts on manual dispatch or a version tag.
+
+The desktop shell currently hosts the web console; it does not yet implement native OS input control.
+
 ## Deployment
 
-Enable **GitHub Pages → GitHub Actions** in repository settings. The workflow publishes `web/` on pushes to `main`. Configure a production signalling URL only after deploying the service and reviewing its security configuration.
+Enable **GitHub Pages → GitHub Actions** in repository settings. The workflow compiles the WASM protocol core and publishes `web/` on pushes to `main`. Set the repository Actions variable `REMOTEASSIST_SIGNAL_URL` to the public HTTPS origin after deploying the signalling service. See [deploy/README.md](deploy/README.md) for the complete setup.
