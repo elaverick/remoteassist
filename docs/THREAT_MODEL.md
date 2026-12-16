@@ -33,8 +33,8 @@
 1. Recipient requests a session. Server creates a random session ID, a short human-readable code and a separate high-entropy secret.
 2. The code is a rendezvous handle only. The secret is delivered only through the authenticated session bootstrap and is never logged or stored in plaintext.
 3. Operator submits the code; the server applies throttles and returns a challenge, not access.
-4. Peers exchange ephemeral public keys and nonces through authenticated signalling. Both derive a transcript hash and compare a short authentication string.
-5. Recipient explicitly accepts the identified operator before screen capture starts. A separate consent action is required before any future control capability.
+4. The operator establishes a WebRTC offer before screen capture is requested. Both sides display the SHA-256 DTLS certificate fingerprint from the same SDP offer; the recipient compares the full fingerprint verbally with the operator over an independent channel.
+5. Recipient explicitly accepts screen sharing only after the fingerprint matches, then chooses a display in the browser permission picker. A separate consent action is required before any future control capability.
 6. Code redemption is atomic and single-use. Session credentials expire and are invalidated on disconnect/stop.
 7. All state transitions are enforced server-side. Clients cannot promote themselves by sending a guessed state.
 
