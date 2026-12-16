@@ -46,6 +46,8 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT: u32 = 12;
 const GLOBAL_PAIRING_RATE_LIMIT: u32 = 120;
+const GLOBAL_CREATE_RATE_LIMIT: u32 = 300;
+const MAX_ACTIVE_SESSIONS: usize = 2_000;
 const WEBSOCKET_RATE_LIMIT: u32 = 60;
 const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_MESSAGE_LIMIT: u32 = 120;
@@ -326,7 +328,16 @@ async fn create_session(
         ));
     }
     prune_expired(&state);
-    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
+    if state.sessions.len() >= MAX_ACTIVE_SESSIONS {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ErrorResponse { error: "service_busy" }),
+        ));
+    }
+    let ip = client_ip(&state, peer, &headers);
+    if !rate_allowed_limit(&state, format!("create:{ip}"), RATE_LIMIT)
+        || !rate_allowed_limit(&state, "create:global".to_owned(), GLOBAL_CREATE_RATE_LIMIT)
+    {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
