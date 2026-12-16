@@ -859,7 +859,7 @@ mod tests {
         parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
         release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
         validate_signal_transition, SignalDecision, sequence_is_next, AppState,
-        ClientEnvelope, CreateRequest, JoinRequest, Notify, RelayEnvelope, Session,
+        ClientEnvelope, CreateRequest, JoinRequest, Notify, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
