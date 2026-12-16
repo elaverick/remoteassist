@@ -1,4 +1,4 @@
-import { validatePairingCode } from "./wasm-core.js";
+import { validatePairingCode, transitionSessionState } from "./wasm-core.js";
 
 "use strict";
 
@@ -23,11 +23,23 @@ let stream = null;
 let sessionId = null;
 let recipientToken = null;
 let expiryTimer = null;
+let sessionState = 0;
 let remoteDescriptionSet = false;
 const pendingIce = [];
 
 function status(message) {
   statusNode.textContent = message;
+}
+
+async function applySessionEvent(event) {
+  const next = await transitionSessionState(sessionState, event);
+  if (next === null) {
+    status("Invalid session state transition. Ending the session.");
+    stopSession(false);
+    return false;
+  }
+  sessionState = next;
+  return true;
 }
 
 function send(kind, payload = {}) {
@@ -56,6 +68,7 @@ async function startSession() {
     }
     sessionId = data.session_id;
     recipientToken = data.recipient_token;
+    sessionState = 0;
     codeNode.textContent = data.code;
     sessionPanel.hidden = false;
     startButton.hidden = true;
@@ -88,6 +101,7 @@ function updateExpiry(expiresAt) {
     : "Pairing code expired. End this session and start again.";
   if (remaining === 0) {
     window.clearInterval(expiryTimer);
+    void applySessionEvent(6);
     status("Pairing code expired.");
     stopSession(true);
   }
@@ -101,6 +115,7 @@ async function onMessage(event) {
     return;
   }
   if (message.kind === "operator_joined") {
+    if (!(await applySessionEvent(0))) return;
     if (expiryTimer) window.clearInterval(expiryTimer);
     expiryTimer = null;
     expiryNode.textContent = "Pairing code redeemed. Verify the fingerprint before sharing.";
@@ -137,6 +152,7 @@ async function onMessage(event) {
     return;
   }
   if (message.kind === "stop") {
+    await applySessionEvent(4);
     stopSession(false);
     status("Your IT professional ended the session.");
   }
@@ -161,11 +177,13 @@ async function approveScreenShare() {
       }
     };
     stream.getVideoTracks()[0].addEventListener("ended", () => {
+      void applySessionEvent(4);
       stopSession(true);
       status("Screen sharing stopped.");
     });
     const answer = await peer.createAnswer();
     await peer.setLocalDescription(answer);
+    if (!(await applySessionEvent(1))) return;
     send("consent", { approved: true });
     send("answer", peer.localDescription.toJSON());
     consentPanel.hidden = true;
@@ -223,10 +241,12 @@ function stopSession(notifyPeer = true) {
 startButton.addEventListener("click", startSession);
 approveButton.addEventListener("click", approveScreenShare);
 rejectButton.addEventListener("click", () => {
+  void applySessionEvent(4);
   stopSession(true);
   status("Support request rejected. No screen was shared.");
 });
 stopButton.addEventListener("click", () => {
+  void applySessionEvent(4);
   stopSession(true);
   status("Session ended. Your screen is no longer shared.");
 });
