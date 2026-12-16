@@ -556,7 +556,7 @@ fn hex_hash(bytes: &[u8]) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, terminate_session, valid_kind_for_role,
-        AppState, JoinRequest, RateBucket, Session,
+        AppState, JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
