@@ -79,14 +79,8 @@ jobs:
       - name: Smoke-test coturn runtime configuration
         run: |
           set -euo pipefail
-          name=remoteassist-coturn-ci
-          cleanup() {
-            docker logs "$name" || true
-            docker rm -f "$name" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          turnserver --daemon --pidfile=/tmp/remoteassist-coturn.pid --log-file=stdout \
-            -n --log-file=stdout \
+          set +e
+          timeout 5s turnserver -n --log-file=stdout \
             --use-auth-secret \
             --static-auth-secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
             --realm=assist.example.test \
@@ -105,13 +99,9 @@ jobs:
             --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff \
             --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff \
             --user-quota=4 --total-quota=8000 --no-cli \
-            --listening-port=3478 --min-port=49152 --max-port=65535
-          for attempt in $(seq 1 10); do
-            if kill -0 "$(cat /tmp/remoteassist-coturn.pid)" 2>/dev/null; then
-              exit_code=0
-              break
-            fi
-            sleep 1
-          done
-          test "${exit_code:-1}" -eq 0
-          kill "$(cat /tmp/remoteassist-coturn.pid)" 2>/dev/null || true
+            --listening-port=3478 --min-port=49152 --max-port=65535 \
+            > /tmp/remoteassist-coturn.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/remoteassist-coturn.log
+          test "$status" -eq 124
