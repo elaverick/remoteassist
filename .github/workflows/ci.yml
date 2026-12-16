@@ -20,8 +20,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo test --locked -p remoteassist-protocol -p remoteassist-signalling
-      - run: cargo clippy --locked -p remoteassist-protocol -p remoteassist-signalling --all-targets -- -D warnings
+      - run: cargo test --locked -p remoteassist-protocol -p remoteassist-signalling -p remoteassist-recipient
+      - run: cargo clippy --locked -p remoteassist-protocol -p remoteassist-signalling -p remoteassist-recipient --all-targets -- -D warnings
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --locked --target wasm32-unknown-unknown --release -p remoteassist-protocol
   web:
