@@ -11,6 +11,7 @@ const codeNode = document.querySelector("#pairing-code");
 const expiryNode = document.querySelector("#expiry");
 const consentPanel = document.querySelector("#consent-panel");
 const approveButton = document.querySelector("#approve");
+const fingerprintNode = document.querySelector("#peer-fingerprint");
 const sharingPanel = document.querySelector("#sharing-panel");
 const preview = document.querySelector("#local-preview");
 const stopButton = document.querySelector("#stop");
@@ -101,19 +102,32 @@ async function onMessage(event) {
   if (message.kind === "operator_joined") {
     if (expiryTimer) window.clearInterval(expiryTimer);
     expiryTimer = null;
-    expiryNode.textContent = "Pairing code redeemed. Review the request below.";
-    consentPanel.hidden = false;
-    status("Your IT professional has joined. Review the request before sharing.");
+    expiryNode.textContent = "Pairing code redeemed. Verify the fingerprint before sharing.";
+    status("Your IT professional has joined. Establishing a peer identity check…");
     return;
   }
   if (message.kind === "offer") {
-    if (!stream || !peer) return;
+    if (!peer) {
+      peer = new RTCPeerConnection({
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+      });
+      peer.onicecandidate = event => {
+        if (event.candidate) send("ice", event.candidate.toJSON());
+      };
+    }
     await peer.setRemoteDescription(message.payload);
     remoteDescriptionSet = true;
     for (const candidate of pendingIce.splice(0)) await peer.addIceCandidate(candidate);
-    const answer = await peer.createAnswer();
-    await peer.setLocalDescription(answer);
-    send("answer", peer.localDescription.toJSON());
+    const fingerprint = extractFingerprint(peer.remoteDescription.sdp);
+    if (!fingerprint) {
+      status("Unable to verify the support connection. Session aborted.");
+      stopSession(true);
+      return;
+    }
+    fingerprintNode.textContent = formatFingerprint(fingerprint);
+    consentPanel.hidden = false;
+    approveButton.disabled = false;
+    status("Compare the fingerprint with your IT professional before sharing.");
     return;
   }
   if (message.kind === "ice" && peer) {
@@ -136,13 +150,10 @@ async function approveScreenShare() {
       audio: false
     });
     preview.srcObject = stream;
-    peer = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-    });
+    if (!peer || !remoteDescriptionSet) {
+      throw new Error("The support connection has not been verified yet.");
+    }
     for (const track of stream.getTracks()) peer.addTrack(track, stream);
-    peer.onicecandidate = event => {
-      if (event.candidate) send("ice", event.candidate.toJSON());
-    };
     peer.onconnectionstatechange = () => {
       if (peer && ["failed", "disconnected"].includes(peer.connectionState)) {
         status("Media connection interrupted.");
@@ -152,10 +163,13 @@ async function approveScreenShare() {
       stopSession(true);
       status("Screen sharing stopped.");
     });
+    const answer = await peer.createAnswer();
+    await peer.setLocalDescription(answer);
+    send("consent", { approved: true });
+    send("answer", peer.localDescription.toJSON());
     consentPanel.hidden = true;
     sharingPanel.hidden = false;
     status("Your screen is being shared. You can stop at any time.");
-    send("consent", { approved: true });
   } catch (error) {
     status(error.name === "NotAllowedError"
       ? "Screen sharing was cancelled. No screen was shared."
@@ -163,6 +177,15 @@ async function approveScreenShare() {
     approveButton.disabled = false;
     send("consent", { approved: false });
   }
+}
+
+function extractFingerprint(sdp) {
+  return sdp?.match(/^a=fingerprint:sha-256 ([0-9A-F:]+)$/im)?.[1]?.toUpperCase() || null;
+}
+
+function formatFingerprint(value) {
+  const compact = value.replaceAll(":", "");
+  return compact.match(/.{1,4}/g)?.join(" ") || value;
 }
 
 function stopLocalMedia() {
@@ -181,6 +204,8 @@ function stopSession(notifyPeer = true) {
   expiryTimer = null;
   stopLocalMedia();
   consentPanel.hidden = true;
+  fingerprintNode.textContent = "";
+  approveButton.disabled = true;
   if (socket && socket.readyState === WebSocket.OPEN) {
     if (notifyPeer) send("stop");
     socket.close();
