@@ -25,9 +25,10 @@
         <div id="pairing-code" class="pairing-code" aria-live="polite">----</div>
         <p id="expiry" class="hint">Expires in 2:00</p>
         <div id="consent-panel" hidden>
-          <h2>Your IT professional is ready</h2>
-          <p class="hint">Only approve if you initiated this support request and recognise the person helping you.</p>
-          <button id="approve" type="button">Share my screen</button>
+          <h2>Verify the support connection</h2>
+          <p class="hint">Read this fingerprint to your IT professional and compare it with the value shown in their console. Do not share your screen unless every character matches.</p>
+          <div id="peer-fingerprint" class="peer-fingerprint" aria-live="polite">Waiting for fingerprint…</div>
+          <button id="approve" type="button" disabled>Share my screen</button>
         </div>
         <div id="sharing-panel" hidden>
           <p class="sharing-indicator">Your screen is being shared</p>
