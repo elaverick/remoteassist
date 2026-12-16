@@ -172,6 +172,7 @@ async function approveScreenShare() {
     sharingPanel.hidden = false;
     status("Your screen is being shared. You can stop at any time.");
   } catch (error) {
+    stopLocalMedia();
     status(error.name === "NotAllowedError"
       ? "Screen sharing was cancelled. No screen was shared."
       : "Unable to start screen sharing.");
