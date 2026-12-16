@@ -307,7 +307,7 @@ async fn join_session(
         ));
     }
     prune_expired(&state);
-    if !rate_allowed(&state, peer.ip().to_string()) {
+    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
@@ -367,7 +367,7 @@ async fn websocket(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
-    if !origin_allowed(&state, &headers, true) {
+    if !origin_allowed(&state, &headers, false) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(ErrorResponse {
