@@ -45,6 +45,8 @@ const MAX_HTTP_BODY_BYTES: usize = 1024;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT: u32 = 12;
+const GLOBAL_PAIRING_RATE_LIMIT: u32 = 120;
+const WEBSOCKET_RATE_LIMIT: u32 = 60;
 const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_MESSAGE_LIMIT: u32 = 120;
 const SESSION_TTL: Duration = Duration::from_secs(4 * 60 * 60);
@@ -108,9 +110,11 @@ struct CreateResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateRequest {}
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct JoinRequest {
     code: String,
 }
@@ -128,12 +132,14 @@ struct ErrorResponse {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RelayEnvelope {
     kind: String,
     payload: serde_json::Value,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AuthMessage {
     kind: String,
     token: String,
@@ -277,6 +283,10 @@ fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> String 
 }
 
 fn rate_allowed(state: &AppState, key: String) -> bool {
+    rate_allowed_limit(state, key, RATE_LIMIT)
+}
+
+fn rate_allowed_limit(state: &AppState, key: String, limit: u32) -> bool {
     let now = Instant::now();
     let mut bucket = state.rates.entry(key).or_insert(RateBucket {
         window_started: now,
@@ -287,7 +297,7 @@ fn rate_allowed(state: &AppState, key: String) -> bool {
         bucket.attempts = 0;
     }
     bucket.attempts += 1;
-    bucket.attempts <= RATE_LIMIT
+    bucket.attempts <= limit
 }
 
 async fn create_session(
@@ -366,7 +376,10 @@ async fn join_session(
         ));
     }
     prune_expired(&state);
-    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
+    let ip = client_ip(&state, peer, &headers);
+    if !rate_allowed(&state, format!("join:{ip}"))
+        || !rate_allowed_limit(&state, "join:global".to_owned(), GLOBAL_PAIRING_RATE_LIMIT)
+    {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
@@ -438,7 +451,11 @@ async fn websocket(
             }),
         ));
     }
-    if !rate_allowed(&state, client_ip(&state, peer, &headers)) {
+    if !rate_allowed_limit(
+        &state,
+        format!("ws:{}", client_ip(&state, peer, &headers)),
+        WEBSOCKET_RATE_LIMIT,
+    ) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(ErrorResponse { error: "try_later" }),
@@ -587,8 +604,15 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                         }
                     }
                     Some(Ok(Message::Ping(data))) => {
-                        if socket.send(Message::Pong(data)).await.is_err() { break; }
+                        if !signal_message_allowed(
+                            &mut signal_window_started,
+                            &mut signal_attempts,
+                            Instant::now(),
+                        ) || socket.send(Message::Pong(data)).await.is_err() {
+                            break;
+                        }
                     }
+                    Some(Ok(Message::Binary(_))) => break,
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
                 }
@@ -686,7 +710,7 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
-        parse_allowed_origins, prune_expired, reserve_role_connection,
+        parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
         release_role_connection, signal_message_allowed, valid_kind_for_role, AppState,
         CreateRequest, JoinRequest, Session,
     };
@@ -893,6 +917,19 @@ mod tests {
         assert!(!state.sessions.contains_key(&unredeemed_id));
         assert!(!state.codes.contains_key("expired-code"));
         assert!(state.sessions.contains_key(&redeemed_id));
+    }
+
+    #[test]
+    fn pairing_and_websocket_rates_use_separate_budgets() {
+        let state = test_state();
+        for _ in 0..12 {
+            assert!(rate_allowed_limit(&state, "join:192.0.2.1".to_owned(), 12));
+        }
+        assert!(!rate_allowed_limit(&state, "join:192.0.2.1".to_owned(), 12));
+        for _ in 0..60 {
+            assert!(rate_allowed_limit(&state, "ws:192.0.2.1".to_owned(), 60));
+        }
+        assert!(!rate_allowed_limit(&state, "ws:192.0.2.1".to_owned(), 60));
     }
 
     #[test]
