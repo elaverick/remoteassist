@@ -23,7 +23,10 @@ use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
-use tower_http::trace::TraceLayer;
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    trace::TraceLayer,
+};
 use uuid::Uuid;
 
 mod pairing;
@@ -138,6 +141,15 @@ async fn main() {
         tracing::warn!("RA_ALLOWED_ORIGINS is empty; browser requests will be rejected");
     }
 
+    let cors_origins = allowed_origins
+        .iter()
+        .filter_map(|origin| origin.parse().ok())
+        .collect::<Vec<axum::http::HeaderValue>>();
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(cors_origins))
+        .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
+
     let state = AppState {
         sessions: Arc::new(DashMap::new()),
         codes: Arc::new(DashMap::new()),
@@ -151,6 +163,7 @@ async fn main() {
         .route("/api/sessions/join", post(join_session))
         .route("/ws/{id}", get(websocket))
         .with_state(state)
+        .layer(cors)
         .layer(TraceLayer::new_for_http());
 
     let addr = std::env::var("RA_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
@@ -207,6 +220,7 @@ async fn create_session(
             }),
         ));
     }
+    prune_expired(&state);
     if !rate_allowed(&state, peer.ip().to_string()) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -255,7 +269,7 @@ async fn join_session(
     headers: HeaderMap,
     Json(request): Json<JoinRequest>,
 ) -> Result<Json<JoinResponse>, (StatusCode, Json<ErrorResponse>)> {
-    if !origin_allowed(&state, &headers, true) {
+    if !origin_allowed(&state, &headers, false) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(ErrorResponse {
@@ -263,6 +277,7 @@ async fn join_session(
             }),
         ));
     }
+    prune_expired(&state);
     if !rate_allowed(&state, peer.ip().to_string()) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -294,6 +309,15 @@ async fn join_session(
         operator_token,
         expires_in_seconds: SESSION_TTL.as_secs(),
     }))
+}
+
+fn prune_expired(state: &AppState) {
+    let now = Instant::now();
+    state.sessions.retain(|_, session| session.session_expires_at > now);
+    state.codes.retain(|_, id| {
+        state.sessions.get(id).is_some_and(|session| session.pairing_expires_at > now)
+    });
+    state.rates.retain(|_, bucket| now.duration_since(bucket.window_started) < RATE_WINDOW * 2);
 }
 
 fn unavailable() -> (StatusCode, Json<ErrorResponse>) {
