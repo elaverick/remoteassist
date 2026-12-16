@@ -20,6 +20,19 @@ jobs:
       - run: cargo clippy -p remoteassist-protocol -p remoteassist-signalling --all-targets -- -D warnings
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
+  dependency-lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate reproducible workspace lockfile
+        run: cargo generate-lockfile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remoteassist-cargo-lockfile
+          path: Cargo.lock
+          retention-days: 1
+
   web:
     runs-on: ubuntu-latest
     steps:
