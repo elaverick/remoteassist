@@ -204,9 +204,23 @@ async function approveScreenShare() {
       throw new Error("The support connection has not been verified yet.");
     }
     for (const track of stream.getTracks()) peer.addTrack(track, stream);
-    peer.onconnectionstatechange = () => {
-      if (peer && ["failed", "disconnected"].includes(peer.connectionState)) {
-        status("Media connection interrupted.");
+    peer.oniceconnectionstatechange = () => {
+      if (!peer) return;
+      switch (peer.iceConnectionState) {
+        case "checking":
+          status("Screen sharing is enabled. Finding a direct route or TURN relay…");
+          break;
+        case "connected":
+        case "completed":
+          status("Your screen is securely connected to your IT professional.");
+          break;
+        case "disconnected":
+          status("The network connection was interrupted. Trying to recover…");
+          break;
+        case "failed":
+          status("A network path could not be established. The session has ended.");
+          stopSession(true);
+          break;
       }
     };
     stream.getVideoTracks()[0].addEventListener("ended", () => {
@@ -223,7 +237,7 @@ async function approveScreenShare() {
     for (const candidate of pendingLocalIce.splice(0)) send("ice", candidate);
     consentPanel.hidden = true;
     sharingPanel.hidden = false;
-    status("Your screen is being shared. You can stop at any time.");
+    status("Screen sharing is enabled. Establishing the network connection…");
   } catch (error) {
     if (error.name === "NotAllowedError") {
       if (stream) stream.getTracks().forEach(track => track.stop());
