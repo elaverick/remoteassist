@@ -1121,6 +1121,8 @@ mod tests {
             pairing_redeemed: AtomicBool::new(true),
             operator_joined_notified: AtomicBool::new(false),
             recipient_ready: tokio::sync::Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
