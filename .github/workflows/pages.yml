@@ -39,13 +39,32 @@ jobs:
           SIGNAL_URL: ${{ vars.REMOTEASSIST_SIGNAL_URL }}
         run: |
           python - <<'PY'
-          import json, os
+          import json, os, re
           from urllib.parse import urlparse
           url = os.environ.get("SIGNAL_URL", "").strip().rstrip("/")
           if url:
               parsed = urlparse(url)
-              if parsed.scheme != "https" or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
-                  raise SystemExit("REMOTEASSIST_SIGNAL_URL must be an HTTPS origin without a path")
+              safe_authority = re.fullmatch(r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?", parsed.netloc)
+              try:
+                  parsed.port
+              except ValueError:
+                  safe_authority = None
+              if (parsed.scheme != "https" or not parsed.hostname or not safe_authority
+                      or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment):
+                  raise SystemExit("REMOTEASSIST_SIGNAL_URL must be a valid HTTPS origin without credentials or a path")
+
+          connect_src = "'self'"
+          if url:
+              connect_src += " " + url + " " + url.replace("https://", "wss://", 1)
+          for page_path in ("web/index.html", "web/operator.html"):
+              with open(page_path, encoding="utf-8") as page_file:
+                  page = page_file.read()
+              marker = "__REMOTEASSIST_CONNECT_SRC__"
+              if page.count(marker) != 1:
+                  raise SystemExit(f"Expected one CSP placeholder in {page_path}")
+              with open(page_path, "w", encoding="utf-8") as page_file:
+                  page_file.write(page.replace(marker, connect_src))
+
           with open("web/config.js", "w", encoding="utf-8") as config:
               config.write("window.REMOTEASSIST_CONFIG = { signallingUrl: " + json.dumps(url) + " };\\n")
           PY
