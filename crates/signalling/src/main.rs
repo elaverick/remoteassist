@@ -217,9 +217,8 @@ fn origin_allowed(state: &AppState, headers: &HeaderMap, allow_missing: bool) ->
 fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> String {
     if state.trust_proxy {
         if let Some(forwarded) = headers
-            .get("x-forwarded-for")
+            .get("x-remote-addr")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
             .map(str::trim)
             .and_then(|value| value.parse::<IpAddr>().ok())
         {
@@ -655,7 +654,8 @@ mod tests {
         };
         let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
         let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", "203.0.113.8, 10.0.0.1".parse().unwrap());
+        headers.insert("x-remote-addr", "203.0.113.8".parse().unwrap());
+        headers.insert("x-forwarded-for", "198.51.100.99".parse().unwrap());
         assert_eq!(client_ip(&state, peer, &headers), "203.0.113.8");
 
         let untrusted = AppState { trust_proxy: false, ..state };
