@@ -103,6 +103,9 @@ struct CreateResponse {
 }
 
 #[derive(Deserialize)]
+struct CreateRequest {}
+
+#[derive(Deserialize)]
 struct JoinRequest {
     code: String,
 }
@@ -246,6 +249,7 @@ async fn create_session(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    Json(_request): Json<CreateRequest>,
 ) -> Result<Json<CreateResponse>, (StatusCode, Json<ErrorResponse>)> {
     if !origin_allowed(&state, &headers, false) {
         return Err((
@@ -618,7 +622,7 @@ mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
         reserve_role_connection, release_role_connection, signal_message_allowed,
-        valid_kind_for_role, AppState, JoinRequest, Session,
+        valid_kind_for_role, AppState, CreateRequest, JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -687,7 +691,12 @@ mod tests {
     async fn pairing_is_single_use_and_has_a_two_minute_expiry() {
         let state = test_state();
         let peer = SocketAddr::from(([192, 0, 2, 10], 4321));
-        let created = create_session(State(state.clone()), ConnectInfo(peer), test_headers())
+        let created = create_session(
+            State(state.clone()),
+            ConnectInfo(peer),
+            test_headers(),
+            Json(CreateRequest {}),
+        )
             .await
             .ok()
             .unwrap()
