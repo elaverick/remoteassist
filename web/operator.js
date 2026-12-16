@@ -21,7 +21,9 @@ let sessionId = null;
 let operatorToken = null;
 let iceServers = null;
 let remoteDescriptionSet = false;
+let localDescriptionReady = false;
 const pendingIce = [];
+const pendingLocalIce = [];
 
 function status(message) {
   statusNode.textContent = message;
@@ -134,7 +136,10 @@ async function startPeer() {
     viewer.hidden = false;
   };
   peer.onicecandidate = event => {
-    if (event.candidate) send("ice", event.candidate.toJSON());
+    if (!event.candidate) return;
+    const candidate = event.candidate.toJSON();
+    if (localDescriptionReady) send("ice", candidate);
+    else pendingLocalIce.push(candidate);
   };
   peer.onconnectionstatechange = () => {
     if (peer && ["failed", "disconnected", "closed"].includes(peer.connectionState)) {
@@ -144,6 +149,8 @@ async function startPeer() {
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   send("offer", peer.localDescription.toJSON());
+  localDescriptionReady = true;
+  for (const candidate of pendingLocalIce.splice(0)) send("ice", candidate);
   const fingerprint = extractFingerprint(peer.localDescription.sdp);
   if (!fingerprint) {
     status("Unable to establish a peer certificate fingerprint. Session aborted.");
@@ -177,7 +184,9 @@ function cleanup() {
   operatorToken = null;
   iceServers = null;
   remoteDescriptionSet = false;
+  localDescriptionReady = false;
   pendingIce.length = 0;
+  pendingLocalIce.length = 0;
   joinButton.disabled = false;
   status("Session ended.");
 }
