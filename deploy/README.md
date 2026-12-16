@@ -11,7 +11,13 @@ Create a `.env` file in this directory:
 ```dotenv
 RA_DOMAIN=assist.example.com
 RA_ALLOWED_ORIGINS=https://elaverick.github.io
+RA_TURN_URLS=turn:assist.example.com:3478?transport=udp,turn:assist.example.com:3478?transport=tcp
+RA_TURN_SHARED_SECRET=replace-with-the-output-of-openssl-rand-hex-32
 ```
+
+Generate a TURN secret with `openssl rand -hex 32`. Keep it only on the signalling/TURN host; the browser receives short-lived HMAC credentials, never the shared secret. The Compose stack includes coturn using host networking (recommended by the image maintainers for relay port ranges) and automatically detects the public address. The TURN host must be publicly reachable on UDP and TCP 3478, plus UDP 49160–49200. Permit those ports in the host firewall and cloud firewall. If the server is itself behind a NAT, configure the advertised external/relay IP and forward the complete relay range.
+
+The home PCs do not need inbound ports forwarded. Both browser endpoints make outbound ICE connections; direct peer-to-peer paths are preferred, with the public TURN relay used when their routers or ISP NAT prevent a direct path. UDP is preferred and TCP is offered as a fallback. This improves connectivity across home routers and carrier-grade NAT, but cannot guarantee access on every network.
 
 Use the exact origin serving the recipient/operator pages. For the default GitHub Pages project site, the origin is `https://elaverick.github.io` (not the repository path). If using a custom Pages domain, use that origin instead.
 
@@ -48,6 +54,6 @@ The URL is public configuration, not a secret. The workflow writes it into `web/
 
 - The current operator is a browser-based prototype at `operator.html`; the planned native Rust IT console is not implemented yet.
 - This first milestone shares the recipient's screen. It does not inject mouse or keyboard input.
-- STUN is currently configured for WebRTC connectivity. A production TURN service and short-lived TURN credentials are required for reliable connectivity across restrictive NATs/firewalls.
+- The Compose deployment includes coturn with short-lived REST credentials. The client tries direct ICE paths first, then relays through TURN when required; a TCP TURN transport is also offered as a fallback.
 - Session state is currently in process memory. Run one signalling instance only; restart loses active sessions. Do not put multiple replicas behind a load balancer yet.
 - This is an early prototype, not a security-reviewed production remote-support product.
