@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build(&event_loop)?;
 
     let _webview = WebViewBuilder::new()
-        .with_url(&url)?
+        .with_url(&url)
         .build(&window)?;
 
     event_loop.run(move |event, _, control_flow| {
