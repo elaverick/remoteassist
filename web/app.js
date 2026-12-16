@@ -265,7 +265,10 @@ stopButton.addEventListener("click", () => {
   status("Session ended. Your screen is no longer shared.");
 });
 
-if (!base) {
+if (window.top !== window.self) {
+  startButton.disabled = true;
+  status("For your protection, RemoteAssist must be opened in its own browser tab.");
+} else if (!base) {
   status("Pairing service is not configured");
   startButton.disabled = false;
 }
