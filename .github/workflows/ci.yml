@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo check --locked -p remoteassist-operator
+      - run: cargo check --locked -p remoteassist-operator -p remoteassist-recipient
 
   container:
     runs-on: ubuntu-latest
