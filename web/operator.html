@@ -24,6 +24,10 @@
         <button id="join" type="submit">Request connection</button>
       </form>
       <div class="status" role="status"><span class="status-dot"></span><span id="operator-status">Pairing service is not configured</span></div>
+      <div id="fingerprint-panel" class="fingerprint-panel" hidden>
+        <p class="hint">Read this WebRTC certificate fingerprint to the recipient. Do not proceed until they confirm an exact match.</p>
+        <div id="operator-fingerprint" class="peer-fingerprint" aria-live="polite"></div>
+      </div>
       <div id="viewer" hidden>
         <video id="remote-screen" autoplay playsinline></video>
         <button id="disconnect" type="button" class="secondary">End session</button>
