@@ -19,6 +19,7 @@ const preview = document.querySelector("#local-preview");
 const stopButton = document.querySelector("#stop");
 
 let socket = null;
+let outgoingSequence = 0;
 let peer = null;
 let stream = null;
 let sessionId = null;
@@ -45,7 +46,7 @@ async function applySessionEvent(event) {
 
 function send(kind, payload = {}) {
   if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ kind, payload }));
+    socket.send(JSON.stringify({ kind, payload, sequence: ++outgoingSequence }));
   }
 }
 
@@ -69,6 +70,7 @@ async function startSession() {
     }
     sessionId = data.session_id;
     recipientToken = data.recipient_token;
+    outgoingSequence = 0;
     sessionState = 0;
     codeNode.textContent = data.code;
     sessionPanel.hidden = false;
