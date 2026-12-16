@@ -2,7 +2,7 @@
 
 ## First usable milestone
 
-The first milestone is browser screen sharing with a native Rust operator console. It is not full remote desktop control. The recipient opens the static page, enters their name if desired, starts a support session, and explicitly chooses a screen/window in the browser picker. The operator joins using the pairing code and sees the shared stream after recipient approval.
+The first milestone is browser screen sharing with a Rust desktop operator shell. It is not full remote desktop control. The recipient opens the static page and starts a support session. The operator redeems the one-time pairing code, establishes a WebRTC offer, and reads the DTLS certificate fingerprint to the recipient. The recipient compares the fingerprint over an independent channel, then explicitly chooses a screen/window in the browser picker.
 
 ## Components
 
