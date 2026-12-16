@@ -619,8 +619,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                         if !valid_kind_for_role(role, &envelope.kind) {
                             continue;
                         }
-                        {
-                            if envelope.kind == "stop" {
+                        if envelope.kind == "stop" {
                                 terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
                                 break;
                             }
