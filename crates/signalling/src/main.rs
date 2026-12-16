@@ -24,7 +24,7 @@ use hmac::{Hmac, Mac};
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Notify, OwnedSemaphorePermit, Semaphore};
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     set_header::SetResponseHeaderLayer,
@@ -64,11 +64,13 @@ struct AppState {
     allowed_origins: Arc<Vec<String>>,
     trust_proxy: bool,
     pairing_pepper: Arc<[u8; 32]>,
+    session_slots: Arc<Semaphore>,
 }
 
 struct Session {
     recipient_token_hash: [u8; 32],
     operator_token_hash: MutexOption,
+    _capacity_permit: Option<OwnedSemaphorePermit>,
     recipient_connected: AtomicBool,
     operator_connected: AtomicBool,
     pairing_redeemed: AtomicBool,
@@ -204,6 +206,7 @@ async fn main() {
         allowed_origins: Arc::new(allowed_origins),
         trust_proxy,
         pairing_pepper: Arc::new(pairing_pepper),
+        session_slots: Arc::new(Semaphore::new(MAX_ACTIVE_SESSIONS)),
     };
 
     let cleanup_state = state.clone();
@@ -338,12 +341,16 @@ async fn create_session(
         ));
     }
     prune_expired(&state);
-    if state.sessions.len() >= MAX_ACTIVE_SESSIONS {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(ErrorResponse { error: "service_busy" }),
-        ));
-    }
+    let capacity_permit = state
+        .session_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ErrorResponse { error: "service_busy" }),
+            )
+        })?;
     let mut id_bytes = [0u8; 16];
     rng().fill_bytes(&mut id_bytes);
     let id = Uuid::from_bytes(id_bytes);
@@ -363,6 +370,7 @@ async fn create_session(
     let session = Arc::new(Session {
         recipient_token_hash: hash_secret(&recipient_token),
         operator_token_hash: MutexOption::new(None),
+        _capacity_permit: Some(capacity_permit),
         recipient_connected: AtomicBool::new(false),
         operator_connected: AtomicBool::new(false),
         pairing_redeemed: AtomicBool::new(false),
@@ -909,6 +917,7 @@ mod tests {
             allowed_origins: Arc::new(Vec::new()),
             trust_proxy: true,
             pairing_pepper: Arc::new([7; 32]),
+            session_slots: Arc::new(Semaphore::new(MAX_ACTIVE_SESSIONS)),
         };
         let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
         let mut headers = HeaderMap::new();
@@ -992,6 +1001,7 @@ mod tests {
         let session = Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: None,
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
@@ -1031,6 +1041,7 @@ mod tests {
             Arc::new(Session {
                 recipient_token_hash: [0; 32],
                 operator_token_hash: super::MutexOption::new(None),
+                _capacity_permit: None,
                 recipient_connected: AtomicBool::new(false),
                 operator_connected: AtomicBool::new(false),
                 pairing_redeemed: AtomicBool::new(false),
@@ -1054,6 +1065,7 @@ mod tests {
             Arc::new(Session {
                 recipient_token_hash: [0; 32],
                 operator_token_hash: super::MutexOption::new(None),
+                _capacity_permit: None,
                 recipient_connected: AtomicBool::new(false),
                 operator_connected: AtomicBool::new(false),
                 pairing_redeemed: AtomicBool::new(true),
@@ -1126,6 +1138,7 @@ mod tests {
         let session = Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: None,
             recipient_connected: AtomicBool::new(true),
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
@@ -1165,6 +1178,7 @@ mod tests {
         let session = Arc::new(Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: None,
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
@@ -1194,6 +1208,7 @@ mod tests {
         let session = Arc::new(Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: None,
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
@@ -1223,6 +1238,7 @@ mod tests {
         let session = Session {
             recipient_token_hash: [0; 32],
             operator_token_hash: super::MutexOption::new(None),
+            _capacity_permit: None,
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(false),
             pairing_redeemed: AtomicBool::new(false),
