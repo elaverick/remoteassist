@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     environment:
       RA_BIND: 0.0.0.0:8080
+      RA_TRUST_PROXY: "true"
       RA_ALLOWED_ORIGINS: ${RA_ALLOWED_ORIGINS:?Set the exact HTTPS origin serving the web client}
     expose:
       - "8080"
