@@ -53,6 +53,7 @@ struct Session {
     operator_token_hash: MutexOption,
     operator_connected: AtomicBool,
     recipient_approved: AtomicBool,
+    ended: AtomicBool,
     pairing_expires_at: Instant,
     session_expires_at: Instant,
     relay: broadcast::Sender<RelayEnvelope>,
@@ -249,6 +250,7 @@ async fn create_session(
         operator_token_hash: MutexOption::new(None),
         operator_connected: AtomicBool::new(false),
         recipient_approved: AtomicBool::new(false),
+        ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
         session_expires_at: now + SESSION_TTL,
         relay,
@@ -349,7 +351,7 @@ async fn websocket(
         .get(&id)
         .map(|entry| Arc::clone(entry.value()))
         .ok_or_else(unavailable)?;
-    if Instant::now() >= session.session_expires_at {
+    if Instant::now() >= session.session_expires_at || session.ended.load(Ordering::SeqCst) {
         state.sessions.remove(&id);
         return Err(unavailable());
     }
@@ -374,6 +376,11 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         let _ = socket.close().await;
         return;
     };
+
+    if session.ended.load(Ordering::SeqCst) {
+        let _ = socket.close().await;
+        return;
+    }
 
     let supplied_hash = hash_secret(&auth.token);
     let role = if constant_time_eq(&session.recipient_token_hash, &supplied_hash) {
@@ -434,9 +441,8 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                                 session.recipient_approved.store(approved, Ordering::SeqCst);
                             }
                             if envelope.kind == "stop" {
-                                // Either participant can end the session; once stopped,
-                                // operator signalling is disabled until a new pairing.
-                                session.recipient_approved.store(false, Ordering::SeqCst);
+                                terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+                                break;
                             }
                             if role == "operator" && !session.recipient_approved.load(Ordering::SeqCst)
                                 && envelope.kind != "ping" {
@@ -484,6 +490,22 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     if role == "operator" {
         session.operator_connected.store(false, Ordering::SeqCst);
     }
+    terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+}
+
+fn terminate_session(session: &Session, notify_role: &str) {
+    session.recipient_approved.store(false, Ordering::SeqCst);
+    if session.ended.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let message = serde_json::json!({"kind":"stop","payload":{}}).to_string();
+    let _ = session.relay.send(RelayEnvelope {
+        kind: "relay".to_owned(),
+        payload: serde_json::json!({
+            "to_role": notify_role,
+            "message": message
+        }),
+    });
 }
 
 fn valid_kind_for_role(role: &str, kind: &str) -> bool {
