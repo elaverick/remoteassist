@@ -995,7 +995,7 @@ mod tests {
         release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
         validate_signal_transition, SignalDecision, sequence_is_next, build_ice_servers,
         parse_turn_config, parse_turn_url, AppState, ClientEnvelope, CreateRequest, JoinRequest,
-        Notify, Session, TurnConfig,
+        Notify, Session, TurnConfig, Uuid,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -1231,6 +1231,7 @@ mod tests {
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
                 session_expires_at: now + Duration::from_secs(3600),
+                turn_expires_unix: 0,
                 relay: unredeemed_relay,
             }),
         );
@@ -1255,6 +1256,7 @@ mod tests {
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
                 session_expires_at: now + Duration::from_secs(3600),
+                turn_expires_unix: 0,
                 relay: redeemed_relay,
             }),
         );
