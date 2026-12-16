@@ -1,5 +1,14 @@
 {$RA_DOMAIN} {
     encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        X-Frame-Options "DENY"
+        -Server
+    }
+
     reverse_proxy signalling:8080 {
         # Replace any client-supplied value with the address Caddy actually sees.
         header_up X-Remote-Addr {http.request.remote.host}
