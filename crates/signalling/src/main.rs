@@ -441,6 +441,7 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     }
 
     let mut rx = session.relay.subscribe();
+    let session_deadline = tokio::time::Instant::from_std(session.session_expires_at);
     if role == "operator" {
         let _ = session.relay.send(RelayEnvelope {
             kind: "relay".to_owned(),
@@ -457,6 +458,10 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     }
     loop {
         tokio::select! {
+            _ = tokio::time::sleep_until(session_deadline) => {
+                terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+                break;
+            }
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) if text.len() <= MAX_MESSAGE_BYTES => {
