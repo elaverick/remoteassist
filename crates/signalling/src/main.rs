@@ -426,14 +426,16 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                 match incoming {
                     Some(Ok(Message::Text(text))) if text.len() <= MAX_MESSAGE_BYTES => {
                         if let Ok(envelope) = serde_json::from_str::<RelayEnvelope>(&text) {
-                            if !valid_kind(&envelope.kind) {
+                            if !valid_kind_for_role(role, &envelope.kind) {
                                 continue;
                             }
                             if role == "recipient" && envelope.kind == "consent" {
                                 let approved = envelope.payload.get("approved").and_then(serde_json::Value::as_bool).unwrap_or(false);
                                 session.recipient_approved.store(approved, Ordering::SeqCst);
                             }
-                            if role == "recipient" && envelope.kind == "stop" {
+                            if envelope.kind == "stop" {
+                                // Either participant can end the session; once stopped,
+                                // operator signalling is disabled until a new pairing.
                                 session.recipient_approved.store(false, Ordering::SeqCst);
                             }
                             if role == "operator" && !session.recipient_approved.load(Ordering::SeqCst)
@@ -484,11 +486,31 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     }
 }
 
-fn valid_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "consent" | "offer" | "answer" | "ice" | "stop" | "ping"
-    )
+fn valid_kind_for_role(role: &str, kind: &str) -> bool {
+    match role {
+        "recipient" => matches!(kind, "consent" | "answer" | "ice" | "stop" | "ping"),
+        "operator" => matches!(kind, "offer" | "ice" | "stop" | "ping"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_kind_for_role;
+
+    #[test]
+    fn signalling_messages_are_limited_by_peer_role() {
+        assert!(valid_kind_for_role("recipient", "consent"));
+        assert!(valid_kind_for_role("recipient", "answer"));
+        assert!(valid_kind_for_role("recipient", "ice"));
+        assert!(!valid_kind_for_role("recipient", "offer"));
+        assert!(!valid_kind_for_role("recipient", "consent_fake"));
+        assert!(valid_kind_for_role("operator", "offer"));
+        assert!(valid_kind_for_role("operator", "ice"));
+        assert!(!valid_kind_for_role("operator", "answer"));
+        assert!(!valid_kind_for_role("operator", "consent"));
+        assert!(!valid_kind_for_role("unknown", "stop"));
+    }
 }
 
 fn hex_hash(bytes: &[u8]) -> String {
