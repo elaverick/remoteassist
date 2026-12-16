@@ -54,7 +54,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo check --locked -p remoteassist-operator -p remoteassist-recipient
+      - run: cargo check --locked -p remoteassist-operator -p remoteassist-recipient --features remoteassist-recipient/desktop
+      - name: Build portable recipient executable
+        run: cargo build --locked --release -p remoteassist-recipient --features desktop
+      - name: Upload recipient executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: remoteassist-recipient-windows-x64
+          path: target/release/remoteassist-recipient.exe
+          if-no-files-found: error
 
   container:
     runs-on: ubuntu-latest
