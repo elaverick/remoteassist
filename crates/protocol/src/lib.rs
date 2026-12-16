@@ -87,7 +87,7 @@ pub fn is_valid_pairing_code(input: &str) -> bool {
 mod wasm_api {
     use std::{alloc::{alloc, dealloc, Layout}, slice, str};
 
-    use super::is_valid_pairing_code;
+    use super::{is_valid_pairing_code, SessionEvent, SessionState};
 
     #[unsafe(no_mangle)]
     pub extern "C" fn ra_alloc(length: usize) -> *mut u8 {
@@ -109,6 +109,59 @@ mod wasm_api {
         if let Ok(layout) = Layout::array::<u8>(length) {
             unsafe { dealloc(pointer, layout) };
         }
+    }
+
+
+    fn state_from_code(code: u32) -> Option<SessionState> {
+        match code {
+            0 => Some(SessionState::WaitingForOperator),
+            1 => Some(SessionState::WaitingForRecipientConsent),
+            2 => Some(SessionState::ActiveViewOnly),
+            3 => Some(SessionState::ActiveControl),
+            4 => Some(SessionState::Ended),
+            _ => None,
+        }
+    }
+
+    fn event_from_code(code: u32) -> Option<SessionEvent> {
+        match code {
+            0 => Some(SessionEvent::OperatorJoined),
+            1 => Some(SessionEvent::RecipientApprovedView),
+            2 => Some(SessionEvent::RecipientApprovedControl),
+            3 => Some(SessionEvent::RecipientRevokedControl),
+            4 => Some(SessionEvent::RecipientStopped),
+            5 => Some(SessionEvent::OperatorDisconnected),
+            6 => Some(SessionEvent::Expired),
+            _ => None,
+        }
+    }
+
+    fn state_to_code(state: SessionState) -> u32 {
+        match state {
+            SessionState::WaitingForOperator => 0,
+            SessionState::WaitingForRecipientConsent => 1,
+            SessionState::ActiveViewOnly => 2,
+            SessionState::ActiveControl => 3,
+            SessionState::Ended => 4,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ra_transition_state(state: u32, event: u32) -> u32 {
+        let (Some(state), Some(event)) = (state_from_code(state), event_from_code(event)) else {
+            return u32::MAX;
+        };
+        state
+            .transition(event)
+            .map(state_to_code)
+            .unwrap_or(u32::MAX)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn ra_state_permits_control(state: u32) -> u32 {
+        state_from_code(state)
+            .map(|state| u32::from(state.permits_control()))
+            .unwrap_or(0)
     }
 
     #[unsafe(no_mangle)]
