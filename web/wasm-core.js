@@ -17,7 +17,9 @@ async function loadWasm() {
       if (!(exports.memory instanceof WebAssembly.Memory)
           || typeof exports.ra_alloc !== "function"
           || typeof exports.ra_dealloc !== "function"
-          || typeof exports.ra_validate_pairing_code !== "function") {
+          || typeof exports.ra_validate_pairing_code !== "function"
+          || typeof exports.ra_transition_state !== "function"
+          || typeof exports.ra_state_permits_control !== "function") {
         throw new Error("RemoteAssist WebAssembly core has an incompatible interface.");
       }
       return exports;
@@ -37,4 +39,15 @@ export async function validatePairingCode(code) {
   } finally {
     exports.ra_dealloc(pointer, bytes.length);
   }
+}
+
+export async function transitionSessionState(state, event) {
+  const exports = await loadWasm();
+  const next = exports.ra_transition_state(state, event);
+  return next === 0xffffffff ? null : next;
+}
+
+export async function statePermitsControl(state) {
+  const exports = await loadWasm();
+  return exports.ra_state_permits_control(state) === 1;
 }
