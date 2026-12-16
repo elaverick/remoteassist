@@ -1140,6 +1140,35 @@ mod tests {
         assert!(waiter.await.unwrap());
     }
 
+    #[tokio::test]
+    async fn terminating_session_wakes_waiting_operator() {
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let session = Arc::new(Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            recipient_connected: AtomicBool::new(false),
+            operator_connected: AtomicBool::new(true),
+            pairing_redeemed: AtomicBool::new(true),
+            operator_joined_notified: AtomicBool::new(false),
+            recipient_ready: Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
+            recipient_approved: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(3600),
+            relay,
+        });
+
+        let waiter = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move { wait_for_recipient(&session, Duration::from_secs(5)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        terminate_session(&session, "recipient");
+        assert!(!waiter.await.unwrap());
+    }
+
     #[test]
     fn each_session_allows_only_one_connection_per_role() {
         let (relay, _) = tokio::sync::broadcast::channel(4);
