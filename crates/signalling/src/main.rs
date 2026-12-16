@@ -382,6 +382,15 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     }
 
     let mut rx = session.relay.subscribe();
+    if role == "operator" {
+        let _ = session.relay.send(RelayEnvelope {
+            kind: "relay".to_owned(),
+            payload: serde_json::json!({
+                "to_role": "recipient",
+                "message": serde_json::json!({"kind":"operator_joined","payload":{}}).to_string()
+            }),
+        });
+    }
     loop {
         tokio::select! {
             incoming = socket.recv() => {
