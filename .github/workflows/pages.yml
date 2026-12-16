@@ -26,6 +26,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build WebAssembly protocol core
+        run: |
+          cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
+          cp target/wasm32-unknown-unknown/release/remoteassist_protocol.wasm web/remoteassist_protocol.wasm
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload static site
