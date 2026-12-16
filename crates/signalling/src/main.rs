@@ -19,6 +19,7 @@ use axum::{
 };
 use dashmap::DashMap;
 use futures_util::SinkExt;
+use hmac::{Hmac, Mac};
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -47,6 +48,7 @@ struct AppState {
     rates: Arc<DashMap<String, RateBucket>>,
     allowed_origins: Arc<Vec<String>>,
     trust_proxy: bool,
+    pairing_pepper: Arc<[u8; 32]>,
 }
 
 struct Session {
@@ -156,12 +158,16 @@ async fn main() {
         .map(|value| value.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
+    let mut pairing_pepper = [0u8; 32];
+    rng().fill_bytes(&mut pairing_pepper);
+
     let state = AppState {
         sessions: Arc::new(DashMap::new()),
         codes: Arc::new(DashMap::new()),
         rates: Arc::new(DashMap::new()),
         allowed_origins: Arc::new(allowed_origins),
         trust_proxy,
+        pairing_pepper: Arc::new(pairing_pepper),
     };
 
     let app = Router::new()
@@ -258,7 +264,7 @@ async fn create_session(
 
     let code = loop {
         let candidate = generate_code();
-        let digest = hex_hash(candidate.as_bytes());
+        let digest = pairing_code_digest(&state.pairing_pepper, &candidate);
         if let dashmap::mapref::entry::Entry::Vacant(entry) = state.codes.entry(digest.clone()) {
             entry.insert(id);
             break candidate;
@@ -309,7 +315,7 @@ async fn join_session(
     }
 
     let code = normalize_code(&request.code).ok_or_else(unavailable)?;
-    let digest = hex_hash(code.as_bytes());
+    let digest = pairing_code_digest(&state.pairing_pepper, &code);
     let (_, id) = state.codes.remove(&digest).ok_or_else(unavailable)?;
     let session = state
         .sessions
@@ -554,9 +560,15 @@ fn valid_kind_for_role(role: &str, kind: &str) -> bool {
 }
 
 
-fn hex_hash(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(pepper)
+        .expect("HMAC accepts a 32-byte key");
+    mac.update(code.as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -588,6 +600,7 @@ mod tests {
             rates: Arc::new(DashMap::new()),
             allowed_origins: Arc::new(Vec::new()),
             trust_proxy: true,
+            pairing_pepper: Arc::new([7; 32]),
         };
         let peer = SocketAddr::from(([10, 0, 0, 2], 1234));
         let mut headers = HeaderMap::new();
@@ -606,6 +619,7 @@ mod tests {
             rates: Arc::new(DashMap::new()),
             allowed_origins: Arc::new(vec!["https://support.example.test".to_owned()]),
             trust_proxy: false,
+            pairing_pepper: Arc::new([7; 32]),
         }
     }
 
