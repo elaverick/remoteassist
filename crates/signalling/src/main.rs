@@ -711,6 +711,7 @@ fn terminate_session(session: &Session, notify_role: &str) {
     if session.ended.swap(true, Ordering::SeqCst) {
         return;
     }
+    session.recipient_ready.notify_one();
     let message = serde_json::json!({"kind":"stop","payload":{}}).to_string();
     let _ = session.relay.send(RelayEnvelope {
         kind: "relay".to_owned(),
