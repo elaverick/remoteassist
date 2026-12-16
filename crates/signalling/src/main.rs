@@ -43,6 +43,8 @@ const MAX_HTTP_BODY_BYTES: usize = 1024;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT: u32 = 12;
+const SIGNAL_MESSAGE_WINDOW: Duration = Duration::from_secs(10);
+const SIGNAL_MESSAGE_LIMIT: u32 = 120;
 const SESSION_TTL: Duration = Duration::from_secs(4 * 60 * 60);
 
 #[derive(Clone)]
@@ -454,6 +456,8 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     }
 
     let mut rx = session.relay.subscribe();
+    let mut signal_window_started = Instant::now();
+    let mut signal_attempts = 0;
     let session_deadline = tokio::time::Instant::from_std(session.session_expires_at);
     if role == "operator" {
         let _ = session.relay.send(RelayEnvelope {
@@ -479,6 +483,13 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) if text.len() <= MAX_MESSAGE_BYTES => {
+                        if !signal_message_allowed(
+                            &mut signal_window_started,
+                            &mut signal_attempts,
+                            Instant::now(),
+                        ) {
+                            break;
+                        }
                         if let Ok(envelope) = serde_json::from_str::<RelayEnvelope>(&text) {
                             if !valid_kind_for_role(role, &envelope.kind) {
                                 continue;
@@ -540,6 +551,15 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
     terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
 }
 
+fn signal_message_allowed(window_started: &mut Instant, attempts: &mut u32, now: Instant) -> bool {
+    if now.duration_since(*window_started) >= SIGNAL_MESSAGE_WINDOW {
+        *window_started = now;
+        *attempts = 0;
+    }
+    *attempts += 1;
+    *attempts <= SIGNAL_MESSAGE_LIMIT
+}
+
 fn reserve_role_connection(session: &Session, role: &str) -> bool {
     let connected = match role {
         "recipient" => &session.recipient_connected,
@@ -598,8 +618,8 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
-        reserve_role_connection, release_role_connection, valid_kind_for_role, AppState,
-        JoinRequest, Session,
+        reserve_role_connection, release_role_connection, signal_message_allowed,
+        valid_kind_for_role, AppState, JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -730,6 +750,28 @@ mod tests {
 
         terminate_session(&session, "recipient");
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn authenticated_signalling_messages_are_rate_limited_per_window() {
+        let start = Instant::now();
+        let mut window_started = start;
+        let mut attempts = 0;
+
+        for _ in 0..120 {
+            assert!(signal_message_allowed(&mut window_started, &mut attempts, start));
+        }
+        assert!(!signal_message_allowed(
+            &mut window_started,
+            &mut attempts,
+            start
+        ));
+        assert!(signal_message_allowed(
+            &mut window_started,
+            &mut attempts,
+            start + Duration::from_secs(10)
+        ));
+        assert_eq!(attempts, 1);
     }
 
     #[test]
