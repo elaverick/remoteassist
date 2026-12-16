@@ -18,7 +18,7 @@ use axum::{
     Json, Router,
 };
 use dashmap::DashMap;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use rand::{rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -60,14 +60,14 @@ struct RateBucket {
     attempts: u32,
 }
 
-struct MutexOption<T>(std::sync::Mutex<Option<T>>);
+struct MutexOption(std::sync::Mutex<Option<[u8; 32]>>);
 
-impl<T> MutexOption<T> {
-    fn new(value: Option<T>) -> Self {
+impl MutexOption {
+    fn new(value: Option<[u8; 32]>) -> Self {
         Self(std::sync::Mutex::new(value))
     }
 
-    fn set(&self, value: T) {
+    fn set(&self, value: [u8; 32]) {
         *self.0.lock().expect("token mutex poisoned") = Some(value);
     }
 
@@ -220,12 +220,12 @@ async fn create_session(
     let recipient_token = new_secret();
     let (relay, _) = broadcast::channel(128);
 
-    let (code, code_hash) = loop {
+    let code = loop {
         let candidate = generate_code();
         let digest = hex_hash(candidate.as_bytes());
         if let dashmap::mapref::entry::Entry::Vacant(entry) = state.codes.entry(digest.clone()) {
             entry.insert(id);
-            break (candidate, digest);
+            break candidate;
         }
     };
 
