@@ -31,6 +31,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 use uuid::Uuid;
+use url::Url;
 
 mod pairing;
 use pairing::{
@@ -147,13 +148,14 @@ async fn main() {
         )
         .init();
 
-    let allowed_origins = std::env::var("RA_ALLOWED_ORIGINS")
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|origin| !origin.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let configured_origins = std::env::var("RA_ALLOWED_ORIGINS").unwrap_or_default();
+    let allowed_origins = match parse_allowed_origins(&configured_origins) {
+        Ok(origins) => origins,
+        Err(error) => {
+            tracing::error!(%error, "Invalid RA_ALLOWED_ORIGINS configuration");
+            std::process::exit(2);
+        }
+    };
 
     if allowed_origins.is_empty() {
         tracing::warn!("RA_ALLOWED_ORIGINS is empty; browser requests will be rejected");
@@ -161,7 +163,7 @@ async fn main() {
 
     let cors_origins = allowed_origins
         .iter()
-        .filter_map(|origin| origin.parse().ok())
+        .map(|origin| origin.parse().expect("origin was validated"))
         .collect::<Vec<axum::http::HeaderValue>>();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(cors_origins))
@@ -222,6 +224,32 @@ async fn main() {
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
+}
+
+fn parse_allowed_origins(raw: &str) -> Result<Vec<String>, String> {
+    let mut origins = Vec::new();
+    for configured in raw.split(',').map(str::trim).filter(|value| !value.is_empty()) {
+        let parsed = Url::parse(configured)
+            .map_err(|_| format!("not a valid URL origin: {configured}"))?;
+        let canonical = parsed.origin().ascii_serialization();
+        if parsed.scheme() != "https"
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.path() != "/"
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || canonical != configured
+        {
+            return Err(format!(
+                "origin must be a canonical HTTPS origin without credentials or a path: {configured}"
+            ));
+        }
+        if !origins.contains(&canonical) {
+            origins.push(canonical);
+        }
+    }
+    Ok(origins)
 }
 
 fn origin_allowed(state: &AppState, headers: &HeaderMap, allow_missing: bool) -> bool {
@@ -658,9 +686,9 @@ fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
 mod tests {
     use super::{
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
-        prune_expired, reserve_role_connection, release_role_connection,
-        signal_message_allowed, valid_kind_for_role, AppState, CreateRequest, JoinRequest,
-        Session,
+        parse_allowed_origins, prune_expired, reserve_role_connection,
+        release_role_connection, signal_message_allowed, valid_kind_for_role, AppState,
+        CreateRequest, JoinRequest, Session,
     };
     use axum::{
         extract::{ConnectInfo, State},
@@ -676,6 +704,22 @@ mod tests {
         },
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn allowed_origins_must_be_canonical_https_origins() {
+        assert_eq!(
+            parse_allowed_origins("https://support.example.test, https://it.example.test").unwrap(),
+            vec![
+                "https://support.example.test".to_owned(),
+                "https://it.example.test".to_owned()
+            ]
+        );
+        assert!(parse_allowed_origins("").unwrap().is_empty());
+        assert!(parse_allowed_origins("http://support.example.test").is_err());
+        assert!(parse_allowed_origins("https://support.example.test/console").is_err());
+        assert!(parse_allowed_origins("https://user@support.example.test").is_err());
+        assert!(parse_allowed_origins("https://support.example.test/").is_err());
+    }
 
     #[test]
     fn pairing_code_digest_is_keyed() {
