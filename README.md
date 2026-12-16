@@ -2,7 +2,7 @@
 
 A browser-first, consent-driven remote assistance tool. The recipient should be able to start a support session from a static HTTPS page; the IT professional uses a native Rust application.
 
-> **Status: early scaffold. Not production-ready and not yet capable of remote control.** The current repository establishes the architecture, threat model and deployable static landing page. Do not use it to access real machines or transmit sensitive information.
+> **Status: working prototype under active development. Not production-ready and not yet capable of remote input control.** The repository now contains a Rust signalling service, one-time pairing, a browser screen-sharing flow, WebAssembly pairing validation, a browser operator prototype, and a Rust desktop WebView shell. The end-to-end deployment still needs configuration and security review. Do not use it to access real machines or transmit sensitive information.
 
 ## Goals
 
@@ -26,7 +26,7 @@ A normal web page can request screen capture using `getDisplayMedia()` after a u
 | Component | Technology | Responsibility |
 |---|---|---|
 | Recipient web client | Rust/WASM where useful, TypeScript browser glue | Pairing UI, consent, screen capture, WebRTC |
-| IT console | Rust native application | Operator identity, session UI, remote view/control |
+| IT console | Rust native WebView application | Launches the hosted operator console; remote view currently uses browser WebRTC |
 | Signalling service | Rust | Pairing lifecycle, authenticated signalling, rate limits |
 | TURN | coturn or managed TURN | Connectivity fallback; relays encrypted WebRTC packets |
 | Optional recipient helper | Rust, OS-specific backends | Approved input injection and richer desktop integration |
@@ -58,7 +58,7 @@ docs/                Architecture, threat model, deployment
 
 ## Development
 
-The first milestone is a safe browser screen-share and pairing flow backed by a real signalling service. The operator app and optional recipient helper follow. Until the server and cryptographic identity flow are implemented and reviewed, the UI is only a scaffold.
+The first browser screen-sharing path and Rust rendezvous service are implemented as a prototype. The recipient client remains static-hostable and uses a small Rust/WebAssembly core for pairing-code validation. The native Rust operator shell is being brought up; it hosts the operator web console and does not yet provide native input injection. Full remote control, peer identity confirmation, TURN, persistent session storage, signed releases and independent security review remain release blockers.
 
 ## Deployment
 
