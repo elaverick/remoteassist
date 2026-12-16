@@ -1,3 +1,5 @@
+import { validatePairingCode } from "./wasm-core.js";
+
 "use strict";
 
 const config = window.REMOTEASSIST_CONFIG || {};
@@ -47,6 +49,9 @@ async function startSession() {
     });
     if (!response.ok) throw new Error(response.status === 429 ? "Too many requests. Please wait before trying again." : "Unable to create a session.");
     const data = await response.json();
+    if (!(await validatePairingCode(data.code))) {
+      throw new Error("The pairing service returned an invalid code.");
+    }
     sessionId = data.session_id;
     recipientToken = data.recipient_token;
     codeNode.textContent = data.code;
