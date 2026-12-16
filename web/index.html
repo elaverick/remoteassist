@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="RemoteAssist — secure, consent-based remote support.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: https:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'">
+  <title>RemoteAssist — Get help</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand"><div class="mark" aria-hidden="true">R</div><div><strong>RemoteAssist</strong><span>Secure support, with your permission</span></div></header>
+    <section class="panel" aria-labelledby="heading">
+      <div class="eyebrow">REMOTE SUPPORT</div>
+      <h1 id="heading">Get help from your IT team.</h1>
+      <p class="intro">Start a support session when your IT professional is ready. You stay in control: nothing is shared until you choose a screen and approve the session.</p>
+      <div class="status" role="status"><span class="status-dot"></span><span id="service-status">Pairing service is not configured</span></div>
+      <button id="start" type="button" disabled>Start a support session</button>
+      <p class="hint">This site is a deployment scaffold. A live pairing service has not been connected, so sessions are currently disabled.</p>
+    </section>
+    <section class="trust">
+      <h2>Your privacy matters</h2>
+      <ul>
+        <li>You choose what to share using your browser's screen picker.</li>
+        <li>Your screen is not recorded by this page.</li>
+        <li>You can stop sharing at any time from the browser or this page.</li>
+        <li>No unattended access is supported.</li>
+      </ul>
+    </section>
+    <footer>RemoteAssist · Consent-based remote support</footer>
+  </main>
+</body>
+</html>
