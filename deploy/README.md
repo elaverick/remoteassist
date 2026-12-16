@@ -26,6 +26,8 @@ docker compose -f compose.yml logs -f
 
 Caddy obtains and renews a TLS certificate automatically. The Rust service listens only on the private Compose network; do not publish port 8080 directly to the internet. The Compose file enables `RA_TRUST_PROXY` because Caddy is the only route to the service. Caddy overwrites `X-Remote-Addr` with the TCP peer address it actually sees, and the Rust service uses only that header for rate limiting. Do not enable this setting if clients can reach the Rust service directly.
 
+The signalling service applies these conservative in-process limits by default: 12 session creations per source IP per minute, 300 globally per minute, 12 pairing-code redemption attempts per source IP per minute, 120 globally per minute, 60 WebSocket handshakes per source IP per minute, and 120 application signalling messages per connection per 10 seconds. The service also caps active sessions at 2,000 and returns HTTP 503 when full. These are starting limits, not a substitute for monitoring or upstream DDoS protection; they apply independently on each service instance.
+
 Check health:
 
 ```sh
