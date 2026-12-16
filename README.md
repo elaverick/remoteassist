@@ -1,0 +1,65 @@
+# RemoteAssist
+
+A browser-first, consent-driven remote assistance tool. The recipient should be able to start a support session from a static HTTPS page; the IT professional uses a native Rust application.
+
+> **Status: early scaffold. Not production-ready and not yet capable of remote control.** The current repository establishes the architecture, threat model and deployable static landing page. Do not use it to access real machines or transmit sensitive information.
+
+## Goals
+
+- Recipient joins from a browser; no installer for the initial screen-sharing workflow.
+- IT professional uses a Rust desktop client.
+- Short, human-friendly pairing code with strict expiry, one-time redemption and online rate limiting.
+- WebRTC for peer media/data; a signalling service coordinates rendezvous and ICE.
+- Explicit, revocable consent; no unattended access.
+- Static recipient site deployable to GitHub Pages.
+
+## Important browser boundary
+
+A normal web page can request screen capture using `getDisplayMedia()` after a user gesture and browser permission. It **cannot inject arbitrary operating-system mouse or keyboard input**, enumerate/control arbitrary processes, or bypass OS security boundaries. Therefore:
+
+1. Browser-only recipient mode can share a screen and receive guidance.
+2. Full remote mouse/keyboard control requires a recipient-side privileged component (Rust helper, signed browser extension + native messaging host, or an OS-specific remote-control API).
+3. The initial design keeps that helper optional and makes the limitation explicit. We must not claim LogMeIn-equivalent control until the helper exists.
+
+## Planned components
+
+| Component | Technology | Responsibility |
+|---|---|---|
+| Recipient web client | Rust/WASM where useful, TypeScript browser glue | Pairing UI, consent, screen capture, WebRTC |
+| IT console | Rust native application | Operator identity, session UI, remote view/control |
+| Signalling service | Rust | Pairing lifecycle, authenticated signalling, rate limits |
+| TURN | coturn or managed TURN | Connectivity fallback; relays encrypted WebRTC packets |
+| Optional recipient helper | Rust, OS-specific backends | Approved input injection and richer desktop integration |
+
+The static web client can live on GitHub Pages. GitHub Pages cannot run the signalling or TURN service; those require a separately hosted service. The page must fail closed if the configured signalling endpoint is absent.
+
+## Security principles
+
+- A pairing code is a locator, **not an authentication factor**. Use a high-entropy, short-lived session secret and authenticated key confirmation in addition to the code.
+- Generate codes with a cryptographically secure RNG; store only a keyed hash server-side; enforce single-use redemption, expiry, per-IP and per-session throttles, and generic error responses.
+- Bind a session to both participants' ephemeral public keys. Show a short authentication fingerprint to both ends and require confirmation before enabling control.
+- WebRTC DTLS-SRTP protects media and DTLS protects data channels. Signalling still needs HTTPS/WSS and authenticated messages; encryption alone does not authenticate the intended human.
+- No screen capture before the recipient's explicit browser action. No input control before a separate, explicit consent action.
+- Persistent visible session indicator, immediate stop button, inactivity timeout, and audit events that exclude screen contents and secrets.
+- No unattended access, stealth, privilege escalation, credential collection, or hidden persistence.
+- Dependencies must be pinned/reviewed; releases should be signed; CI should run tests, formatting, linting and dependency/security checks.
+
+## Repository layout (target)
+
+```
+web/                 Static recipient site (GitHub Pages)
+crates/protocol/     Shared wire types and validation
+crates/signalling/   Pairing and signalling service
+crates/operator/     Rust IT professional desktop application
+crates/recipient/    Optional Rust recipient helper
+docs/                Architecture, threat model, deployment
+.github/workflows/   CI and Pages deployment
+```
+
+## Development
+
+The first milestone is a safe browser screen-share and pairing flow backed by a real signalling service. The operator app and optional recipient helper follow. Until the server and cryptographic identity flow are implemented and reviewed, the UI is only a scaffold.
+
+## Deployment
+
+Enable **GitHub Pages → GitHub Actions** in repository settings. The workflow publishes `web/` on pushes to `main`. Configure a production signalling URL only after deploying the service and reviewing its security configuration.
