@@ -35,7 +35,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Build WebAssembly protocol core
         run: |
-          cargo build --target wasm32-unknown-unknown --release -p remoteassist-protocol
+          cargo build --locked --target wasm32-unknown-unknown --release -p remoteassist-protocol
           cp target/wasm32-unknown-unknown/release/remoteassist_protocol.wasm web/remoteassist_protocol.wasm
       - name: Configure public signalling endpoint
         env:
