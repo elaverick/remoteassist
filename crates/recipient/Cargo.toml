@@ -5,10 +5,19 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+desktop = ["dep:tao", "dep:wry"]
+
+[[bin]]
+name = "remoteassist-recipient"
+path = "src/main.rs"
+required-features = ["desktop"]
+
 [dependencies]
 rand = { workspace = true }
 remoteassist-protocol = { path = "../protocol" }
 
 [target.'cfg(windows)'.dependencies]
-tao = "0.34"
-wry = "0.53"
+tao = { version = "0.34", optional = true }
+wry = { version = "0.53", optional = true }
