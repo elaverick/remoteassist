@@ -339,7 +339,7 @@ fn parse_turn_config(urls: &str, shared_secret: &str) -> Result<Option<TurnConfi
     if configured_urls.is_empty() || shared_secret.is_empty() {
         return Err("RA_TURN_URLS and RA_TURN_SHARED_SECRET must be configured together".to_owned());
     }
-    if shared_secret.as_bytes().len() < 32 {
+    if shared_secret.len() < 32 {
         return Err("RA_TURN_SHARED_SECRET must contain at least 32 bytes".to_owned());
     }
     Ok(Some(TurnConfig {
