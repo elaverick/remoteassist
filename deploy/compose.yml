@@ -7,6 +7,8 @@ services:
       RA_BIND: 0.0.0.0:8080
       RA_TRUST_PROXY: "true"
       RA_ALLOWED_ORIGINS: ${RA_ALLOWED_ORIGINS:?Set the exact HTTPS origin serving the web client}
+      RA_TURN_URLS: ${RA_TURN_URLS:?Set the public TURN URLs}
+      RA_TURN_SHARED_SECRET: ${RA_TURN_SHARED_SECRET:?Set the TURN shared secret}
     expose:
       - "8080"
     restart: unless-stopped
@@ -21,6 +23,36 @@ services:
     init: true
     networks:
       - backend
+    depends_on:
+      - turn
+
+  turn:
+    image: coturn/coturn:4.19.2-r0
+    network_mode: host
+    environment:
+      DETECT_EXTERNAL_IP: "yes"
+      DETECT_RELAY_IP: "yes"
+    command:
+      - -n
+      - --log-file=stdout
+      - --use-auth-secret
+      - --static-auth-secret=${RA_TURN_SHARED_SECRET:?Set the TURN shared secret}
+      - --realm=${RA_DOMAIN:?Set the public DNS name for the signalling service}
+      - --fingerprint
+      - --no-multicast-peers
+      - --no-cli
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    init: true
 
   caddy:
     image: caddy:2
