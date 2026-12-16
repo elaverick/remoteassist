@@ -191,12 +191,17 @@ async function approveScreenShare() {
     sharingPanel.hidden = false;
     status("Your screen is being shared. You can stop at any time.");
   } catch (error) {
-    stopLocalMedia();
-    status(error.name === "NotAllowedError"
-      ? "Screen sharing was cancelled. No screen was shared."
-      : "Unable to start screen sharing.");
-    approveButton.disabled = false;
-    send("consent", { approved: false });
+    if (error.name === "NotAllowedError") {
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      stream = null;
+      preview.srcObject = null;
+      status("Screen sharing was cancelled. No screen was shared.");
+      approveButton.disabled = false;
+      send("consent", { approved: false });
+      return;
+    }
+    status("Unable to start screen sharing. The session has been ended.");
+    stopSession(true);
   }
 }
 
