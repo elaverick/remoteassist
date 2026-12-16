@@ -15,6 +15,7 @@ const fingerprintPanel = document.querySelector("#fingerprint-panel");
 const fingerprintNode = document.querySelector("#operator-fingerprint");
 
 let socket = null;
+let outgoingSequence = 0;
 let peer = null;
 let sessionId = null;
 let operatorToken = null;
@@ -27,7 +28,7 @@ function status(message) {
 
 function send(kind, payload = {}) {
   if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ kind, payload }));
+    socket.send(JSON.stringify({ kind, payload, sequence: ++outgoingSequence }));
   }
 }
 
@@ -54,6 +55,7 @@ async function join(event) {
     const data = await response.json();
     sessionId = data.session_id;
     operatorToken = data.operator_token;
+    outgoingSequence = 0;
     socket = new WebSocket(base.replace(/^https:/i, "wss:") + "/ws/" + encodeURIComponent(sessionId));
     socket.addEventListener("open", () => {
       socket.send(JSON.stringify({ kind: "authenticate", token: operatorToken }));
