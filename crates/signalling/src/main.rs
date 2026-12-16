@@ -349,8 +349,24 @@ fn parse_turn_config(urls: &str, shared_secret: &str) -> Result<Option<TurnConfi
 }
 
 fn build_ice_servers(config: Option<&TurnConfig>, session_id: Uuid, expires_at: u64) -> Vec<IceServer> {
+    // When self-hosted TURN is configured, use the same server for STUN
+    // binding requests instead of disclosing the clients' public addresses to
+    // an unrelated third-party STUN provider.
+    let stun_url = config
+        .and_then(|config| config.urls.first())
+        .map(|turn_url| {
+            let (scheme, remainder) = if let Some(value) = turn_url.strip_prefix("turns:") {
+                ("stuns:", value)
+            } else {
+                ("stun:", turn_url.strip_prefix("turn:").unwrap_or(turn_url))
+            };
+            let authority = remainder.split('?').next().unwrap_or(remainder);
+            format!("{scheme}{authority}")
+        })
+        .unwrap_or_else(|| "stun:stun.l.google.com:19302".to_owned());
+
     let mut servers = vec![IceServer {
-        urls: vec!["stun:stun.l.google.com:19302".to_owned()],
+        urls: vec![stun_url],
         username: None,
         credential: None,
         credential_type: None,
@@ -1032,13 +1048,17 @@ mod tests {
     #[test]
     fn turn_credentials_are_ephemeral_and_only_returned_when_configured() {
         let id = Uuid::new_v4();
-        assert_eq!(build_ice_servers(None, id, 1234).len(), 1);
+        let fallback = build_ice_servers(None, id, 1234);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].urls, vec!["stun:stun.l.google.com:19302"]);
         let config = TurnConfig {
             urls: vec!["turn:turn.example.test:3478?transport=udp".to_owned()],
             shared_secret: Arc::new("0123456789abcdef0123456789abcdef".to_owned()),
         };
         let servers = build_ice_servers(Some(&config), id, 1234);
         assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].urls, vec!["stun:turn.example.test:3478"]);
+        assert!(servers[0].username.is_none());
         assert_eq!(servers[1].username.as_deref(), Some(format!("1234:{id}").as_str()));
         assert!(servers[1].credential.as_ref().is_some_and(|value| !value.is_empty()));
         assert_eq!(servers[1].credential_type.as_deref(), Some("password"));
