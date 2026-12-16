@@ -9,6 +9,7 @@ use std::{
 
 use axum::{
     extract::{
+        DefaultBodyLimit,
         ws::{Message, WebSocket, WebSocketUpgrade},
         ConnectInfo, Path, State,
     },
@@ -36,6 +37,9 @@ use pairing::{
     CODE_TTL_SECONDS,
 };
 
+// The HTTP API only accepts tiny JSON control requests; cap bodies well below
+// Axum's larger default to reduce memory and parsing exposure.
+const MAX_HTTP_BODY_BYTES: usize = 1024;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT: u32 = 12;
@@ -176,6 +180,7 @@ async fn main() {
         .route("/api/sessions/join", post(join_session))
         .route("/ws/{id}", get(websocket))
         .with_state(state)
+        .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 
