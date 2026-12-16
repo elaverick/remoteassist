@@ -14,3 +14,7 @@ button.secondary{margin-top:14px;background:#26364d;border:1px solid #425570}
 #sharing-panel{margin-top:22px}
 .sharing-indicator{color:#8fe0b4;font-size:13px;font-weight:700}
 video{display:block;width:100%;max-height:62vh;background:#05080e;border:1px solid #31435b;border-radius:10px;object-fit:contain}
+
+.peer-fingerprint{font:700 12px/1.8 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;overflow-wrap:anywhere;color:#c5d9ff;background:#0a1423;border:1px solid #3b5272;border-radius:10px;padding:14px;margin:14px 0}
+.fingerprint-panel{margin:20px 0;padding:16px;border:1px solid #3b5272;border-radius:12px;background:#0c1728}
+#consent-panel .secondary{margin-top:9px}
