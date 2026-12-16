@@ -64,6 +64,7 @@ struct Session {
     recipient_connected: AtomicBool,
     operator_connected: AtomicBool,
     pairing_redeemed: AtomicBool,
+    operator_joined_notified: AtomicBool,
     recipient_approved: AtomicBool,
     ended: AtomicBool,
     pairing_expires_at: Instant,
@@ -300,6 +301,7 @@ async fn create_session(
         recipient_connected: AtomicBool::new(false),
         operator_connected: AtomicBool::new(false),
         pairing_redeemed: AtomicBool::new(false),
+        operator_joined_notified: AtomicBool::new(false),
         recipient_approved: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
@@ -456,6 +458,9 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         return;
     };
 
+    // Subscribe before advertising this role as connected so a simultaneous
+    // peer join cannot race past the receiver and lose its notification.
+    let mut rx = session.relay.subscribe();
     if !reserve_role_connection(&session, role) {
         let _ = socket.close().await;
         return;
@@ -474,19 +479,27 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
         return;
     }
 
-    let mut rx = session.relay.subscribe();
     let mut signal_window_started = Instant::now();
     let mut signal_attempts = 0;
     let session_deadline = tokio::time::Instant::from_std(session.session_expires_at);
-    if role == "operator" {
-        let _ = session.relay.send(RelayEnvelope {
+    if role == "operator"
+        && session.recipient_connected.load(Ordering::SeqCst)
+        && !session.operator_joined_notified.swap(true, Ordering::SeqCst)
+    {
+        let sent = session.relay.send(RelayEnvelope {
             kind: "relay".to_owned(),
             payload: serde_json::json!({
                 "to_role": "recipient",
                 "message": serde_json::json!({"kind":"operator_joined","payload":{}}).to_string()
             }),
         });
-    } else if session.operator_connected.load(Ordering::SeqCst) {
+        if sent.is_err() {
+            session.operator_joined_notified.store(false, Ordering::SeqCst);
+        }
+    } else if role == "recipient"
+        && session.operator_connected.load(Ordering::SeqCst)
+        && !session.operator_joined_notified.swap(true, Ordering::SeqCst)
+    {
         let joined = serde_json::json!({"kind":"operator_joined","payload":{}});
         if socket.send(Message::Text(joined.to_string().into())).await.is_err() {
             release_role_connection(&session, role);
@@ -592,7 +605,10 @@ fn reserve_role_connection(session: &Session, role: &str) -> bool {
 
 fn release_role_connection(session: &Session, role: &str) {
     match role {
-        "recipient" => session.recipient_connected.store(false, Ordering::SeqCst),
+        "recipient" => {
+            session.recipient_connected.store(false, Ordering::SeqCst);
+            session.operator_joined_notified.store(false, Ordering::SeqCst);
+        },
         "operator" => session.operator_connected.store(false, Ordering::SeqCst),
         _ => {}
     }
@@ -758,6 +774,7 @@ mod tests {
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(true),
             pairing_redeemed: AtomicBool::new(true),
+            operator_joined_notified: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(true),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
@@ -858,6 +875,7 @@ mod tests {
             recipient_connected: AtomicBool::new(false),
             operator_connected: AtomicBool::new(false),
             pairing_redeemed: AtomicBool::new(false),
+            operator_joined_notified: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
