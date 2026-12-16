@@ -71,6 +71,8 @@ struct Session {
     pairing_redeemed: AtomicBool,
     operator_joined_notified: AtomicBool,
     recipient_ready: Notify,
+    offer_sent: AtomicBool,
+    answer_sent: AtomicBool,
     recipient_approved: AtomicBool,
     ended: AtomicBool,
     pairing_expires_at: Instant,
@@ -348,6 +350,8 @@ async fn create_session(
         pairing_redeemed: AtomicBool::new(false),
         operator_joined_notified: AtomicBool::new(false),
         recipient_ready: Notify::new(),
+        offer_sent: AtomicBool::new(false),
+        answer_sent: AtomicBool::new(false),
         recipient_approved: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         pairing_expires_at: now + Duration::from_secs(CODE_TTL_SECONDS),
@@ -589,19 +593,17 @@ async fn handle_socket(mut socket: WebSocket, session: Arc<Session>) {
                             if !valid_kind_for_role(role, &envelope.kind) {
                                 continue;
                             }
-                            if role == "recipient" && envelope.kind == "consent" {
-                                let approved = envelope.payload.get("approved").and_then(serde_json::Value::as_bool).unwrap_or(false);
-                                session.recipient_approved.store(approved, Ordering::SeqCst);
-                            }
                             if envelope.kind == "stop" {
                                 terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
                                 break;
                             }
-                            if role == "operator"
-                                && !session.recipient_approved.load(Ordering::SeqCst)
-                                && !matches!(envelope.kind.as_str(), "offer" | "ice" | "ping")
-                            {
-                                continue;
+                            match validate_signal_transition(&session, role, &envelope) {
+                                SignalDecision::Allow => {}
+                                SignalDecision::Reject => continue,
+                                SignalDecision::Terminate => {
+                                    terminate_session(&session, if role == "recipient" { "operator" } else { "recipient" });
+                                    break;
+                                }
                             }
                             let outbound = serde_json::json!({
                                 "from": role,
@@ -728,6 +730,78 @@ fn valid_kind_for_role(role: &str, kind: &str) -> bool {
 }
 
 
+#[derive(Debug, PartialEq, Eq)]
+enum SignalDecision {
+    Allow,
+    Reject,
+    Terminate,
+}
+
+fn validate_signal_transition(
+    session: &Session,
+    role: &str,
+    envelope: &RelayEnvelope,
+) -> SignalDecision {
+    if session.ended.load(Ordering::SeqCst) {
+        return SignalDecision::Reject;
+    }
+
+    match (role, envelope.kind.as_str()) {
+        ("operator", "offer") => {
+            let valid_sdp = envelope.payload.get("type").and_then(serde_json::Value::as_str)
+                == Some("offer")
+                && envelope.payload.get("sdp").and_then(serde_json::Value::as_str).is_some();
+            if valid_sdp
+                && !session.recipient_approved.load(Ordering::SeqCst)
+                && session.offer_sent.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+            {
+                SignalDecision::Allow
+            } else {
+                SignalDecision::Reject
+            }
+        }
+        ("operator", "ice") => {
+            if session.offer_sent.load(Ordering::SeqCst) {
+                SignalDecision::Allow
+            } else {
+                SignalDecision::Reject
+            }
+        }
+        ("operator", "ping") | ("recipient", "ping") => SignalDecision::Allow,
+        ("recipient", "consent") => match envelope.payload.get("approved").and_then(serde_json::Value::as_bool) {
+            Some(true) if session.offer_sent.load(Ordering::SeqCst)
+                && session.recipient_approved.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() => SignalDecision::Allow,
+            Some(false) if session.recipient_approved.load(Ordering::SeqCst) => SignalDecision::Terminate,
+            Some(false) => SignalDecision::Allow,
+            _ => SignalDecision::Reject,
+        },
+        ("recipient", "answer") => {
+            let valid_sdp = envelope.payload.get("type").and_then(serde_json::Value::as_str)
+                == Some("answer")
+                && envelope.payload.get("sdp").and_then(serde_json::Value::as_str).is_some();
+            if valid_sdp
+                && session.offer_sent.load(Ordering::SeqCst)
+                && session.recipient_approved.load(Ordering::SeqCst)
+                && session.answer_sent.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+            {
+                SignalDecision::Allow
+            } else {
+                SignalDecision::Reject
+            }
+        }
+        ("recipient", "ice") => {
+            if session.offer_sent.load(Ordering::SeqCst)
+                && session.recipient_approved.load(Ordering::SeqCst)
+            {
+                SignalDecision::Allow
+            } else {
+                SignalDecision::Reject
+            }
+        }
+        _ => SignalDecision::Reject,
+    }
+}
+
 fn pairing_code_digest(pepper: &[u8; 32], code: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(pepper)
         .expect("HMAC accepts a 32-byte key");
@@ -745,7 +819,7 @@ mod tests {
         client_ip, create_session, join_session, pairing_code_digest, terminate_session,
         parse_allowed_origins, prune_expired, rate_allowed_limit, reserve_role_connection,
         release_role_connection, signal_message_allowed, valid_kind_for_role, wait_for_recipient,
-        AppState,
+        validate_signal_transition, SignalDecision, AppState,
         CreateRequest, JoinRequest, Session,
     };
     use axum::{
@@ -883,6 +957,8 @@ mod tests {
             pairing_redeemed: AtomicBool::new(true),
             operator_joined_notified: AtomicBool::new(false),
             recipient_ready: Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(true),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
@@ -920,6 +996,8 @@ mod tests {
                 pairing_redeemed: AtomicBool::new(false),
                 operator_joined_notified: AtomicBool::new(false),
                 recipient_ready: Notify::new(),
+                offer_sent: AtomicBool::new(false),
+                answer_sent: AtomicBool::new(false),
                 recipient_approved: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
@@ -941,6 +1019,8 @@ mod tests {
                 pairing_redeemed: AtomicBool::new(true),
                 operator_joined_notified: AtomicBool::new(false),
                 recipient_ready: Notify::new(),
+                offer_sent: AtomicBool::new(false),
+                answer_sent: AtomicBool::new(false),
                 recipient_approved: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 pairing_expires_at: now - Duration::from_secs(5),
@@ -991,6 +1071,45 @@ mod tests {
         assert_eq!(attempts, 1);
     }
 
+    #[test]
+    fn server_enforces_offer_consent_answer_sequence() {
+        let (relay, _) = tokio::sync::broadcast::channel(4);
+        let session = Session {
+            recipient_token_hash: [0; 32],
+            operator_token_hash: super::MutexOption::new(None),
+            recipient_connected: AtomicBool::new(true),
+            operator_connected: AtomicBool::new(true),
+            pairing_redeemed: AtomicBool::new(true),
+            operator_joined_notified: AtomicBool::new(true),
+            recipient_ready: tokio::sync::Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
+            recipient_approved: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pairing_expires_at: Instant::now() + Duration::from_secs(120),
+            session_expires_at: Instant::now() + Duration::from_secs(3600),
+            relay,
+        };
+        let offer = RelayEnvelope { kind: "offer".into(), payload: serde_json::json!({"type":"offer","sdp":"v=0"}) };
+        let answer = RelayEnvelope { kind: "answer".into(), payload: serde_json::json!({"type":"answer","sdp":"v=0"}) };
+        let consent = RelayEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":true}) };
+        let ice = RelayEnvelope { kind: "ice".into(), payload: serde_json::json!({"candidate":"candidate"}) };
+        let revoke = RelayEnvelope { kind: "consent".into(), payload: serde_json::json!({"approved":false}) };
+
+        assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "recipient", &consent), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "recipient", &ice), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "operator", &offer), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "operator", &offer), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "recipient", &consent), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "recipient", &answer), SignalDecision::Reject);
+        assert_eq!(validate_signal_transition(&session, "recipient", &ice), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "operator", &ice), SignalDecision::Allow);
+        assert_eq!(validate_signal_transition(&session, "recipient", &revoke), SignalDecision::Terminate);
+    }
+
     #[tokio::test]
     async fn operator_waits_for_authenticated_recipient_socket() {
         let (relay, _) = tokio::sync::broadcast::channel(4);
@@ -1029,6 +1148,8 @@ mod tests {
             pairing_redeemed: AtomicBool::new(false),
             operator_joined_notified: AtomicBool::new(false),
             recipient_ready: Notify::new(),
+            offer_sent: AtomicBool::new(false),
+            answer_sent: AtomicBool::new(false),
             recipient_approved: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             pairing_expires_at: Instant::now() + Duration::from_secs(120),
