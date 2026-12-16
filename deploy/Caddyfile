@@ -1,0 +1,4 @@
+{$RA_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy signalling:8080
+}
