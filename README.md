@@ -31,6 +31,10 @@ The existing static browser recipient page and browser operator UI are prototype
 
 GitHub Pages can continue to host documentation and prototype builds, but it does not run signalling or TURN. Those services require separate hosting. Neither home PC should need inbound router ports opened: both clients establish outbound connections, using TURN when direct connectivity fails.
 
+## Recipient safety indicator
+
+The recipient app must show a persistent, always-on-top sharing bar while capture is active. It clearly distinguishes viewing-only from remote-control access, offers a one-click local stop action, and allows control to be revoked without ending viewing. The indicator cannot be dismissed or hidden while sharing; if it cannot remain visible, the session must stop. See [docs/RECIPIENT_UX.md](docs/RECIPIENT_UX.md) for the consent flow, state mapping and interaction requirements.
+
 ## Remote-control design
 
 - Use Windows Graphics Capture (or an appropriate Windows capture API) for desktop capture.
