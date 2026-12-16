@@ -51,7 +51,7 @@ async function join(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code })
     });
-    if (!response.ok) throw new Error(response.status === 429 ? "Too many attempts. Try again later." : "Session unavailable. Check the code and expiry.");
+    if (!response.ok) throw new Error(response.status === 429 ? "Too many attempts. Try again later." : response.status === 503 ? "The support service is currently at capacity. Please try again shortly." : "Session unavailable. Check the code and expiry.");
     const data = await response.json();
     sessionId = data.session_id;
     operatorToken = data.operator_token;
