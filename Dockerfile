@@ -1,4 +1,4 @@
-FROM mirror.gcr.io/library/rust:1.100-slim-bookworm AS builder
+FROM mirror.gcr.io/library/rust:1.101-slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
